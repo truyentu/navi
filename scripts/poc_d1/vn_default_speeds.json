@@ -1,0 +1,44 @@
+[
+  {
+    "iso3166-1": "VN",
+    "urban": {
+      "way": [100, 48, 42, 38, 32, 26, 20, 14],
+      "link_exiting": [50, 38, 32, 28, 22],
+      "link_turning": [40, 32, 28, 24, 18],
+      "roundabout": [28, 25, 22, 20, 18, 16, 14, 12],
+      "turn_channel": 20,
+      "driveway": 12,
+      "alley": 14,
+      "parking_aisle": 10,
+      "drive_through": 10,
+      "culdesac": 16,
+      "service_other": 14
+    },
+    "suburban": {
+      "way": [110, 58, 52, 46, 40, 32, 24, 16],
+      "link_exiting": [55, 45, 40, 34, 26],
+      "link_turning": [45, 38, 32, 28, 20],
+      "roundabout": [32, 28, 25, 22, 20, 18, 15, 12],
+      "turn_channel": 24,
+      "driveway": 14,
+      "alley": 16,
+      "parking_aisle": 12,
+      "drive_through": 10,
+      "culdesac": 18,
+      "service_other": 16
+    },
+    "rural": {
+      "way": [120, 68, 60, 54, 46, 38, 28, 18],
+      "link_exiting": [60, 52, 46, 40, 30],
+      "link_turning": [50, 44, 38, 32, 24],
+      "roundabout": [36, 32, 28, 25, 22, 20, 16, 14],
+      "turn_channel": 28,
+      "driveway": 15,
+      "alley": 18,
+      "parking_aisle": 12,
+      "drive_through": 10,
+      "culdesac": 20,
+      "service_other": 18
+    }
+  }
+]
