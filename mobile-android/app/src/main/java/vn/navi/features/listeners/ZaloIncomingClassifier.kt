@@ -3,6 +3,7 @@ package vn.navi.features.listeners
 import java.util.concurrent.atomic.AtomicInteger
 import vn.navi.core.NaviCoreGateway
 import vn.navi.core.mock.CallAlertInput
+import vn.navi.core.mock.TripState
 
 sealed class ZaloCallDecision {
     data class IncomingRinging(val alert: CallAlertInput) : ZaloCallDecision()
@@ -92,6 +93,7 @@ class ZaloIncomingClassifier {
 class ZaloCallAlertBridge(
     private val classifier: ZaloIncomingClassifier,
     private val core: NaviCoreGateway,
+    private val onlyWhenNavigating: Boolean = false,
     private val onCallEnqueued: (CallAlertInput) -> Unit = {},
 ) {
     private data class ActiveEntry(val alert: CallAlertInput, val updatedAtMs: Long)
@@ -99,37 +101,57 @@ class ZaloCallAlertBridge(
     private val lock = Any()
     private val activeRinging = LinkedHashMap<String, ActiveEntry>()
 
-    fun onNotificationPosted(snapshot: NotificationSnapshot, nowMs: Long): CallAlertInput? = synchronized(lock) {
-        evictExpiredLocked(nowMs)
-        when (val decision = classifier.classify(snapshot)) {
-            is ZaloCallDecision.IncomingRinging -> {
-                val existing = activeRinging[snapshot.key]?.alert
-                val alert = if (existing != null) decision.alert.copy(callId = existing.callId) else decision.alert
-                if (activeRinging.size >= MAX_ACTIVE_RINGING && !activeRinging.containsKey(snapshot.key)) {
-                    activeRinging.keys.firstOrNull()?.let { activeRinging.remove(it) }
-                }
-                activeRinging[snapshot.key] = ActiveEntry(alert, nowMs)
-                core.pushIncomingCall(alert)
-                onCallEnqueued(alert)
-                alert
-            }
-            is ZaloCallDecision.Ignored -> {
-                val prev = activeRinging.remove(snapshot.key)?.alert ?: return@synchronized null
-                val ended = prev.copy(isRinging = false, isEnded = true)
-                core.pushIncomingCall(ended)
-                onCallEnqueued(ended)
-                ended
-            }
+    fun onNotificationPosted(snapshot: NotificationSnapshot, nowMs: Long): CallAlertInput? {
+        if (onlyWhenNavigating && core.getTripSnapshot().state != TripState.NAVIGATING) {
+            synchronized(lock) { activeRinging.clear() }
+            return null
         }
+        val emitted = synchronized(lock) {
+            evictExpiredLocked(nowMs)
+            when (val decision = classifier.classify(snapshot)) {
+                is ZaloCallDecision.IncomingRinging -> {
+                    val existing = activeRinging[snapshot.key]?.alert
+                    val alert = if (existing != null) decision.alert.copy(callId = existing.callId) else decision.alert
+                    if (activeRinging.size >= MAX_ACTIVE_RINGING && !activeRinging.containsKey(snapshot.key)) {
+                        activeRinging.keys.firstOrNull()?.let { activeRinging.remove(it) }
+                    }
+                    activeRinging[snapshot.key] = ActiveEntry(alert, nowMs)
+                    alert
+                }
+                is ZaloCallDecision.Ignored -> {
+                    val prev = activeRinging.remove(snapshot.key)?.alert ?: return@synchronized null
+                    prev.copy(isRinging = false, isEnded = true)
+                }
+            }
+        } ?: return null
+        if (!pushCallRespectingNavState(emitted)) return null
+        onCallEnqueued(emitted)
+        return emitted
     }
 
-    fun onNotificationRemoved(notificationKey: String, nowMs: Long): CallAlertInput? = synchronized(lock) {
-        evictExpiredLocked(nowMs)
-        val prev = activeRinging.remove(notificationKey)?.alert ?: return@synchronized null
-        val ended = prev.copy(isRinging = false, isEnded = true)
-        core.pushIncomingCall(ended)
+    fun onNotificationRemoved(notificationKey: String, nowMs: Long): CallAlertInput? {
+        if (onlyWhenNavigating && core.getTripSnapshot().state != TripState.NAVIGATING) {
+            synchronized(lock) { activeRinging.clear() }
+            return null
+        }
+        val ended = synchronized(lock) {
+            evictExpiredLocked(nowMs)
+            val prev = activeRinging.remove(notificationKey)?.alert ?: return@synchronized null
+            prev.copy(isRinging = false, isEnded = true)
+        } ?: return null
+        if (!pushCallRespectingNavState(ended)) return null
         onCallEnqueued(ended)
-        ended
+        return ended
+    }
+
+    private fun pushCallRespectingNavState(alert: CallAlertInput): Boolean {
+        if (!onlyWhenNavigating) {
+            core.pushIncomingCall(alert)
+            return true
+        }
+        if (core.pushIncomingCallIfNavigating(alert)) return true
+        synchronized(lock) { activeRinging.clear() }
+        return false
     }
 
     fun clearActiveCalls() = synchronized(lock) {

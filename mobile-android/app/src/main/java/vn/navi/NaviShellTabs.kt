@@ -15,10 +15,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import vn.navi.core.mock.GeoPoint
+import vn.navi.core.mock.TripState
+import vn.navi.features.errors.LocalizedError
 import vn.navi.features.journal.RideRecord
 import vn.navi.features.location.GnssBridgeState
 import vn.navi.features.onboarding.OnboardingLayoutSpec
 import vn.navi.features.routing.MapRoutingUiState
+import vn.navi.features.search.ParsedNavIntent
 
 internal enum class ShellTab(val labelVi: String) {
     MAP("Bản đồ"),
@@ -51,6 +54,49 @@ internal fun ShellTabBar(
             }
         }
     }
+}
+
+internal fun dispatchIncomingNavIntent(
+    intent: ParsedNavIntent,
+    origin: GeoPoint,
+    onTab: (ShellTab) -> Unit,
+    onRoute: (GeoPoint, GeoPoint, List<GeoPoint>, String?) -> Unit,
+    onSearch: (String) -> Unit,
+    onInvalid: (LocalizedError) -> Unit,
+) {
+    when (intent) {
+        is ParsedNavIntent.Destination -> {
+            onTab(ShellTab.MAP)
+            onRoute(origin, intent.point, emptyList(), intent.label)
+        }
+        is ParsedNavIntent.RoutePoints -> {
+            onTab(ShellTab.MAP)
+            val pts = intent.points
+            if (pts.size == 1) onRoute(origin, pts.first(), emptyList(), null)
+            else onRoute(pts.first(), pts.last(), pts.subList(1, pts.lastIndex), null)
+        }
+        is ParsedNavIntent.SearchQuery -> {
+            onTab(ShellTab.SEARCH)
+            onSearch(intent.query)
+        }
+        is ParsedNavIntent.Invalid -> {
+            onTab(ShellTab.MAP)
+            onInvalid(intent.error)
+        }
+        ParsedNavIntent.None -> Unit
+    }
+}
+
+internal fun mergeGnssWeakBanner(
+    routingState: MapRoutingUiState,
+    gnssState: GnssBridgeState,
+): MapRoutingUiState = if (routingState.bannerError == null &&
+    routingState.tripSnapshot?.state == TripState.NAVIGATING &&
+    gnssState.weakSignalWarning != null
+) {
+    routingState.copy(bannerError = gnssState.weakSignalWarning)
+} else {
+    routingState
 }
 
 internal fun buildCompletedRideRecord(

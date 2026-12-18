@@ -21,7 +21,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import vn.navi.core.mock.HapticPreset
+import vn.navi.features.errors.ErrorBanner
 import vn.navi.features.onboarding.OnboardingLayoutSpec
+import vn.navi.features.watch.WatchVendor
 
 @Composable
 fun WatchDashboardScreen(
@@ -39,6 +41,8 @@ fun WatchDashboardScreen(
     onAdjustCooldownS: (Int) -> Unit,
     onManualPing: () -> Unit,
     onYieldBle: () -> Unit,
+    onSelectVendor: (WatchVendor) -> Unit = {},
+    onClearStuckSession: () -> Unit = onYieldBle,
     modifier: Modifier = Modifier,
 ) {
     val scroll = rememberScrollState()
@@ -76,6 +80,18 @@ fun WatchDashboardScreen(
             }
         }
 
+        state.connectionError?.let { err ->
+            ErrorBanner(
+                error = err,
+                onAction = {
+                    when (err.code) {
+                        "HUAWEI_UPDATING_STUCK", "BLE_QUEUE_FULL", "INVALID_BLE_INPUT" -> onClearStuckSession()
+                        else -> onManualPing()
+                    }
+                },
+            )
+        }
+
         state.statusNoticeVi?.let { notice ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Text(notice, modifier = Modifier.padding(12.dp), softWrap = true)
@@ -83,6 +99,16 @@ fun WatchDashboardScreen(
         }
 
         val cols = if (stack) 1 else 2
+        Text("Kênh kết nối đồng hồ tách rời", style = MaterialTheme.typography.titleSmall)
+        WatchVendor.entries.chunked(cols).forEach { rowItems ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowItems.forEach { vendor ->
+                    val mod = Modifier.weight(1f).defaultMinSize(minWidth = minDp, minHeight = minDp)
+                    if (state.activeVendor == vendor) Button(onClick = { onSelectVendor(vendor) }, modifier = mod) { Text(vendor.labelVi, softWrap = true) }
+                    else OutlinedButton(onClick = { onSelectVendor(vendor) }, modifier = mod) { Text(vendor.labelVi, softWrap = true) }
+                }
+            }
+        }
         Text("Kiểu hiển thị trên đồng hồ", style = MaterialTheme.typography.titleSmall)
         WatchDisplayStyle.entries.chunked(cols).forEach { rowItems ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

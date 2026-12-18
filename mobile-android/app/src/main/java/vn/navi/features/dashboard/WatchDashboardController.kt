@@ -3,6 +3,10 @@ package vn.navi.features.dashboard
 import vn.navi.core.NaviCoreGateway
 import vn.navi.core.mock.HapticPreset
 import vn.navi.core.mock.HapticSettings
+import vn.navi.features.errors.LocalizedError
+import vn.navi.features.watch.WatchConnectionState
+import vn.navi.features.watch.WatchTransportCoordinator
+import vn.navi.features.watch.WatchVendor
 
 enum class WatchDisplayStyle(val labelVi: String) {
     MAP_VISUAL("Bản đồ trực quan"),
@@ -40,6 +44,8 @@ data class WatchDashboardState(
     val foregroundPingCount: Int = 0,
     val ecoHintVi: String = ECO_HINT_TEXT,
     val statusNoticeVi: String? = null,
+    val activeVendor: WatchVendor = WatchVendor.XIAOMI,
+    val connectionError: LocalizedError? = null,
 ) {
     companion object {
         const val MIN_CLOCK_PX: Int = 24
@@ -61,6 +67,7 @@ data class WatchDashboardState(
 
 class WatchDashboardController(
     private val core: NaviCoreGateway,
+    private val watchCoordinator: WatchTransportCoordinator? = null,
 ) {
     var state: WatchDashboardState = WatchDashboardState()
         private set
@@ -178,17 +185,57 @@ class WatchDashboardController(
         return state
     }
 
+    fun selectWatchVendor(vendor: WatchVendor): WatchDashboardState {
+        val conn = watchCoordinator?.selectVendor(vendor)
+        return if (conn != null) applyConnection(conn) else state.copy(activeVendor = vendor).also { state = it }
+    }
+
+    fun syncFromConnection(conn: WatchConnectionState): WatchDashboardState = applyConnection(conn)
+
     fun requestManualPing(isDashboardInForeground: Boolean): Boolean {
         if (!isDashboardInForeground) return false
-        state = state.copy(
-            foregroundPingCount = state.foregroundPingCount + 1,
-            statusNoticeVi = "Đã kiểm tra kết nối đồng hồ (chỉ chạy khi mở màn hình này).",
-        )
-        return true
+        val coordinator = watchCoordinator
+        if (coordinator == null) {
+            state = state.copy(
+                foregroundPingCount = state.foregroundPingCount + 1,
+                statusNoticeVi = "Đã kiểm tra kết nối đồng hồ (chỉ chạy khi mở màn hình này).",
+            )
+            return true
+        }
+        val ok = coordinator.checkConnectionForeground(isDashboardInForeground = true)
+        applyConnection(coordinator.state, incrementPing = true)
+        return ok
     }
 
     fun requestYieldBleToCompanion(): WatchDashboardState {
-        state = state.copy(statusNoticeVi = "Đã nhả phiên Bluetooth tạm thời để ứng dụng đồng hồ đồng bộ.")
+        val coordinator = watchCoordinator
+        if (coordinator == null) {
+            state = state.copy(statusNoticeVi = "Đã nhả phiên Bluetooth tạm thời để ứng dụng đồng hồ đồng bộ.")
+            return state
+        }
+        return applyConnection(coordinator.yieldConnectionToCompanionApp())
+    }
+
+    fun requestClearStuckSession(): WatchDashboardState {
+        val coordinator = watchCoordinator
+        if (coordinator == null) {
+            state = state.copy(connectionError = null, statusNoticeVi = "Đã dọn phiên kết nối đồng hồ.")
+            return state
+        }
+        return applyConnection(coordinator.clearStuckSession())
+    }
+
+    private fun applyConnection(conn: WatchConnectionState, incrementPing: Boolean = false): WatchDashboardState {
+        state = state.copy(
+            foregroundPingCount = if (incrementPing) state.foregroundPingCount + 1 else state.foregroundPingCount,
+            activeVendor = conn.vendor,
+            connectedModelName = conn.modelName,
+            watchBatteryPct = conn.watchBatteryPct,
+            freeStorageMb = conn.freeStorageMb,
+            watchAppVersion = conn.watchAppVersion,
+            statusNoticeVi = conn.statusNoticeVi,
+            connectionError = conn.lastError,
+        )
         return state
     }
 

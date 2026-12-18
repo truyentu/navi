@@ -2,6 +2,10 @@ package vn.navi
 
 import android.app.Application
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.maplibre.android.MapLibre
 import vn.navi.core.NaviCoreGateway
 import vn.navi.core.StubNaviCoreGateway
@@ -15,6 +19,7 @@ import vn.navi.features.listeners.GmapsMirrorListener
 import vn.navi.features.listeners.ZaloCallAlertBridge
 import vn.navi.features.listeners.ZaloIncomingClassifier
 import vn.navi.features.location.GnssSensorFusionBridge
+import vn.navi.features.watch.WatchTransportCoordinator
 
 class NaviApp : Application() {
     lateinit var deviceId: String
@@ -35,6 +40,9 @@ class NaviApp : Application() {
         private set
     lateinit var rideJournalRepository: RideJournalRepository
         private set
+    lateinit var watchCoordinator: WatchTransportCoordinator
+        private set
+    private val watchTxScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
         super.onCreate()
@@ -52,7 +60,14 @@ class NaviApp : Application() {
         )
         billingProvider = FlavorBillingFactory.create(this, errorCatalog)
         gnssBridge = GnssSensorFusionBridge(coreGateway, errorCatalog)
-        zaloCallBridge = ZaloCallAlertBridge(ZaloIncomingClassifier(), coreGateway)
+        watchCoordinator = WatchTransportCoordinator.createDefault(this, coreGateway, errorCatalog)
+        zaloCallBridge = ZaloCallAlertBridge(
+            classifier = ZaloIncomingClassifier(),
+            core = coreGateway,
+            onlyWhenNavigating = true,
+        ) {
+            watchTxScope.launch { watchCoordinator.pumpTxOnce() }
+        }
         gmapsMirrorListener = GmapsMirrorListener(initialEnabled = false)
         rideJournalRepository = SqliteRideJournalRepository(this)
     }

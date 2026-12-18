@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -32,11 +32,13 @@ import vn.navi.features.journal.RideRecord
 import vn.navi.features.location.NavForegroundService
 import vn.navi.features.onboarding.OnboardingController
 import vn.navi.features.onboarding.OnboardingScreen
+import vn.navi.features.onboarding.WatchChoice
 import vn.navi.features.routing.MapRoutingController
 import vn.navi.features.routing.MapRoutingScreen
 import vn.navi.features.search.ParsedNavIntent
 import vn.navi.features.search.SearchController
 import vn.navi.features.search.SearchScreen
+import vn.navi.features.watch.WatchVendor
 
 @Composable
 fun NaviShellRoot(
@@ -59,7 +61,7 @@ fun NaviShellRoot(
 
     val routing = remember { MapRoutingController(app.coreGateway, app.apiClient, app.errorCatalog) }
     var routingState by remember { mutableStateOf(routing.state) }
-    val gnssState by app.gnssBridge.stateFlow.collectAsState()
+    val gnssState by app.gnssBridge.stateFlow.collectAsStateWithLifecycle()
 
     val search = remember {
         SearchController(app.coreGateway, app.errorCatalog, searchFetcher = { q, leg ->
@@ -69,8 +71,9 @@ fun NaviShellRoot(
     var searchQuery by remember { mutableStateOf("") }
     var searchState by remember { mutableStateOf(search.state) }
 
-    val dashboard = remember { WatchDashboardController(app.coreGateway) }
+    val dashboard = remember { WatchDashboardController(app.coreGateway, app.watchCoordinator) }
     var dashboardState by remember { mutableStateOf(dashboard.state) }
+    val watchConnState by app.watchCoordinator.stateFlow.collectAsStateWithLifecycle()
     val journal = remember { RideJournalController(app.rideJournalRepository, preloadSync = false) }
     var journalState by remember { mutableStateOf(journal.state) }
     val diagnostics = remember {
@@ -104,6 +107,22 @@ fun NaviShellRoot(
     }
 
     LaunchedEffect(Unit) { journalState = journal.loadAsync() }
+    LaunchedEffect(watchConnState) {
+        dashboardState = dashboard.syncFromConnection(watchConnState)
+    }
+    LaunchedEffect(app.watchCoordinator) {
+        app.watchCoordinator.watchStopEvents.collect {
+            val endedAt = System.currentTimeMillis()
+            val liveGnss = app.gnssBridge.state
+            if (routingState.tripSnapshot?.state == TripState.NAVIGATING) {
+                val rec = buildCompletedRideRecord(routingState, liveGnss, tripStartedAtMs, endedAt)
+                scope.launch { journalState = journal.recordRideAsync(rec) }
+            }
+            runCatching { context.stopService(NavForegroundService.stopIntent(context)) }
+            app.gnssBridge.reset()
+            routingState = routing.refreshTripSnapshot()
+        }
+    }
 
     LaunchedEffect(onboardingState.trialUnlockedOffline) {
         if (onboardingState.trialUnlockedOffline && !billingState.trialActive) {
@@ -113,28 +132,14 @@ fun NaviShellRoot(
 
     LaunchedEffect(incomingIntent, onboardingState.completed) {
         if (!onboardingState.completed || incomingIntent == ParsedNavIntent.None) return@LaunchedEffect
-        when (incomingIntent) {
-            is ParsedNavIntent.Destination -> {
-                setTab(ShellTab.MAP)
-                launchRoute(routingState.origin, incomingIntent.point, label = incomingIntent.label)
-            }
-            is ParsedNavIntent.RoutePoints -> {
-                setTab(ShellTab.MAP)
-                val pts = incomingIntent.points
-                if (pts.size == 1) launchRoute(routingState.origin, pts.first())
-                else launchRoute(pts.first(), pts.last(), via = pts.subList(1, pts.lastIndex))
-            }
-            is ParsedNavIntent.SearchQuery -> {
-                setTab(ShellTab.SEARCH)
-                searchQuery = incomingIntent.query
-                launchSearch(incomingIntent.query)
-            }
-            is ParsedNavIntent.Invalid -> {
-                setTab(ShellTab.MAP)
-                routingState = routing.showError(incomingIntent.error)
-            }
-            ParsedNavIntent.None -> Unit
-        }
+        dispatchIncomingNavIntent(
+            intent = incomingIntent,
+            origin = routingState.origin,
+            onTab = ::setTab,
+            onRoute = { o, d, via, label -> launchRoute(o, d, via, label) },
+            onSearch = { q -> searchQuery = q; launchSearch(q) },
+            onInvalid = { routingState = routing.showError(it) },
+        )
         onConsumeIntent()
     }
 
@@ -150,21 +155,18 @@ fun NaviShellRoot(
             state = onboardingState,
             onTogglePolicyAccepted = { onboarding.setPolicyAccepted(it); app.savePolicyAccepted(it); onboardingState = onboarding.state },
             onTogglePolicySummary = { onboarding.togglePolicySummary(); onboardingState = onboarding.state },
-            onSelectWatch = { onboarding.selectWatchMode(it); onboardingState = onboarding.state },
+            onSelectWatch = {
+                onboarding.selectWatchMode(it); onboardingState = onboarding.state
+                if (it == WatchChoice.XIAOMI_BAND) dashboardState = dashboard.selectWatchVendor(WatchVendor.XIAOMI)
+                else if (it == WatchChoice.HUAWEI_FIT) dashboardState = dashboard.selectWatchVendor(WatchVendor.HUAWEI)
+            },
             onAdvance = { onboarding.advance(); onboardingState = onboarding.state },
             onSkipToMap = { onboarding.skipToMap(); onboardingState = onboarding.state },
         )
         return
     }
 
-    val effectiveRoutingState = if (routingState.bannerError == null &&
-        routingState.tripSnapshot?.state == TripState.NAVIGATING &&
-        gnssState.weakSignalWarning != null
-    ) {
-        routingState.copy(bannerError = gnssState.weakSignalWarning)
-    } else {
-        routingState
-    }
+    val effectiveRoutingState = mergeGnssWeakBanner(routingState, gnssState)
 
     Column(modifier = Modifier.fillMaxSize()) {
         ShellTabBar(activeTab = activeTab, onSelectTab = ::setTab)
@@ -178,23 +180,22 @@ fun NaviShellRoot(
                     val next = routing.startNavigation(it)
                     routingState = next
                     if (next.tripSnapshot?.state == TripState.NAVIGATING) {
-                        app.gnssBridge.reset()
+                        app.gnssBridge.reset(); app.watchCoordinator.syncTripState()
                         tripStartedAtMs = System.currentTimeMillis()
                         startFgsIfPermitted()
                     }
                 },
                 onStartFreeRide = {
-                    app.gnssBridge.reset()
-                    tripStartedAtMs = System.currentTimeMillis()
-                    routingState = routing.startFreeRide()
+                    app.gnssBridge.reset(); tripStartedAtMs = System.currentTimeMillis()
+                    routingState = routing.startFreeRide(); app.watchCoordinator.syncTripState()
                     startFgsIfPermitted()
                 },
                 onStopTrip = {
                     val endedAt = System.currentTimeMillis()
-                    val record = buildCompletedRideRecord(routingState, gnssState, tripStartedAtMs, endedAt)
+                    val record = buildCompletedRideRecord(routingState, app.gnssBridge.state, tripStartedAtMs, endedAt)
                     runCatching { context.stopService(NavForegroundService.stopIntent(context)) }
                     app.gnssBridge.reset()
-                    routingState = routing.stopNavigation()
+                    routingState = routing.stopNavigation(); app.watchCoordinator.syncTripState()
                     scope.launch { journalState = journal.recordRideAsync(record) }
                 },
                 onDismissError = { routingState = routing.dismissError() },
@@ -224,6 +225,8 @@ fun NaviShellRoot(
                 onAdjustCooldownS = { dashboardState = dashboard.updateHapticCooldown(it) },
                 onManualPing = { dashboard.requestManualPing(isDashboardInForeground = true); dashboardState = dashboard.state },
                 onYieldBle = { dashboardState = dashboard.requestYieldBleToCompanion() },
+                onSelectVendor = { dashboardState = dashboard.selectWatchVendor(it) },
+                onClearStuckSession = { dashboardState = dashboard.requestClearStuckSession() },
             )
             ShellTab.JOURNAL -> RideJournalScreen(
                 state = journalState,

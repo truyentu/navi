@@ -225,4 +225,9 @@ class MapRoutingController(
         state = state.copy(tripSnapshot = core.getTripSnapshot())
         return state
     }
+
+    fun refreshTripSnapshot(): MapRoutingUiState {
+        state = state.copy(tripSnapshot = core.getTripSnapshot())
+        return state
+    }
 }

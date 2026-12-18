@@ -15,20 +15,35 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import vn.navi.MainActivity
 import vn.navi.NaviApp
+import vn.navi.core.NaviCoreGateway
+import vn.navi.core.mock.TripState
+import vn.navi.features.watch.WatchTransportCoordinator
 
 class NavForegroundService : Service(), SensorEventListener {
 
     private var sensorManager: SensorManager? = null
     private var locationSource: DualStreamLocationSource? = null
     private var gnssBridge: GnssSensorFusionBridge? = null
+    private var coreGateway: NaviCoreGateway? = null
+    private var watchCoordinator: WatchTransportCoordinator? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var watchStopJob: Job? = null
     private var started: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         val app = application as? NaviApp ?: return
         gnssBridge = app.gnssBridge
+        coreGateway = app.coreGateway
+        watchCoordinator = app.watchCoordinator
         sensorManager = getSystemService(SensorManager::class.java)
         locationSource = FlavorLocationSourceFactory.create(this)
         ensureChannel()
@@ -52,12 +67,26 @@ class NavForegroundService : Service(), SensorEventListener {
             started = true
             registerSensors()
             val bridge = gnssBridge ?: return START_NOT_STICKY
+            val coordinator = watchCoordinator
+            coordinator?.syncTripState()
+            watchStopJob?.cancel()
+            watchStopJob = coordinator?.let { coord ->
+                serviceScope.launch {
+                    coord.watchStopEvents.collect { stopSelf() }
+                }
+            }
+            if (coreGateway?.getTripSnapshot()?.state != TripState.NAVIGATING) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
             locationSource?.start(
                 onFlpFix = { lat, lon, acc, bearing, ts ->
                     bridge.onFlp3DmaFix(lat, lon, acc, bearing, ts)
+                    coordinator?.pumpTxOnce()
                 },
                 onGpsFix = { lat, lon, acc, doppler, bearing, ts ->
                     bridge.onGpsProviderFix(lat, lon, acc, doppler, bearing, ts)
+                    coordinator?.pumpTxOnce()
                 },
             )
         }
@@ -66,6 +95,10 @@ class NavForegroundService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         started = false
+        watchStopJob?.cancel()
+        watchStopJob = null
+        serviceScope.cancel()
+        watchCoordinator?.syncTripState()
         sensorManager?.let { runCatching { it.unregisterListener(this) } }
         locationSource?.stop()
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
