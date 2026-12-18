@@ -7,6 +7,10 @@ let package = Package(
     products: [
         .library(name: "NaviApp", targets: ["NaviApp"])
     ],
+    dependencies: [
+        .package(path: "../adapters/xiaomi-ios-blev2"),
+        .package(path: "../adapters/huawei-wearengine-ios")
+    ],
     targets: [
         .target(
             name: "NaviCoreStub",
@@ -14,7 +18,11 @@ let package = Package(
         ),
         .target(
             name: "NaviApp",
-            dependencies: ["NaviCoreStub"],
+            dependencies: [
+                "NaviCoreStub",
+                .product(name: "XiaomiIosBleV2", package: "xiaomi-ios-blev2"),
+                .product(name: "HuaweiWearEngineIos", package: "huawei-wearengine-ios")
+            ],
             path: "NaviApp",
             resources: [
                 .process("Resources/error_catalog.json")
@@ -22,7 +30,12 @@ let package = Package(
         ),
         .testTarget(
             name: "NaviAppTests",
-            dependencies: ["NaviApp", "NaviCoreStub"],
+            dependencies: [
+                "NaviApp",
+                "NaviCoreStub",
+                .product(name: "XiaomiIosBleV2", package: "xiaomi-ios-blev2"),
+                .product(name: "HuaweiWearEngineIos", package: "huawei-wearengine-ios")
+            ],
             path: "Tests"
         )
     ]
