@@ -94,6 +94,7 @@ final class XiaomiBleV2HardeningRegressionTests: XCTestCase {
 
         // Multi-chunk: chunk 1 sync-ACKs, chunk 2 errors -> re-entrant onWriteError must not deadlock, must see .linkLost, and suppresses chunk-1 capacity.
         try authenticate(ble, nowMs: 3_020)
+        capacityCallbacks = 0
         let sentBeforeMulti = ble.sentChunkCount
         central.syncWriteError = NSError(domain: "CBATTErrorDomain", code: 14, userInfo: [NSLocalizedDescriptionKey: "ATT write failed"])
         central.syncWriteErrorAfterWrittenCount = central.writtenChunks.count + 2
