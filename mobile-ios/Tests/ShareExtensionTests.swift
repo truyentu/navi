@@ -150,12 +150,12 @@ final class ShareExtensionTests: XCTestCase {
         let compactHost = UIHostingController(rootView: banner.environment(\.dynamicTypeSize, .medium))
         compactHost.traitOverrides.preferredContentSizeCategory = .medium
         compactHost.updateTraitsIfNeeded()
-        let compactSize = compactHost.sizeThatFits(in: CGSize(width: 320, height: .greatestFiniteMagnitude))
+        let compactSize = compactHost.sizeThatFits(in: CGSize(width: CGFloat(320), height: CGFloat.greatestFiniteMagnitude))
 
         let a11yHost = UIHostingController(rootView: banner.environment(\.dynamicTypeSize, .accessibility5))
         a11yHost.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
         a11yHost.updateTraitsIfNeeded()
-        let a11ySize = a11yHost.sizeThatFits(in: CGSize(width: 320, height: .greatestFiniteMagnitude))
+        let a11ySize = a11yHost.sizeThatFits(in: CGSize(width: CGFloat(320), height: CGFloat.greatestFiniteMagnitude))
 
         XCTAssertGreaterThan(a11ySize.height, compactSize.height)
         XCTAssertLessThanOrEqual(a11ySize.width, 320.5)
