@@ -1,0 +1,90 @@
+services:
+  valhalla-vn:
+    image: ghcr.io/valhalla/valhalla:3.9.2
+    container_name: navi2-valhalla-vn
+    ports: ["127.0.0.1:8002:8002"]
+    volumes:
+      - valhalla_data:/data:ro
+      - ../../scripts/poc_d1:/opt/vn-patches:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -f /data/valhalla_patched_r2_serve.json ]; then
+          sed 's|tcp://0.0.0.0:8003|tcp://0.0.0.0:8002|g' /data/valhalla_patched_r2_serve.json > /tmp/valhalla_serve.json
+        else
+          valhalla_build_config --mjolnir-tile-dir /data/tiles_patched --mjolnir-admin /data/admin.sqlite \
+            --mjolnir-default-speeds-config /opt/vn-patches/vn_default_speeds.json \
+            --httpd-service-listen tcp://0.0.0.0:8002 --service-limits-max-alternates 2 > /tmp/valhalla_serve.json
+        fi
+        exec valhalla_service /tmp/valhalla_serve.json 2
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8002/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    mem_limit: 4g
+    restart: unless-stopped
+
+  routing-api:
+    image: python:3.12-slim
+    container_name: navi2-routing-api
+    working_dir: /app
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      VALHALLA_URL: "http://valhalla-vn:8002"
+      MEILI_URL: "http://meilisearch:7700"
+      MEILI_API_KEY: "${MEILI_MASTER_KEY:-}"
+      NAVI_ED25519_PRIVATE_KEY_B64: "${NAVI_ED25519_PRIVATE_KEY_B64:-}"
+      NAVI_DB_PATH: "/tmp/navi2.sqlite"
+      PYTHONPATH: "/app"
+      NAVI_RATE_LIMIT_MAX: "60"
+      NAVI_RATE_LIMIT_WINDOW_S: "60"
+    volumes:
+      - ../../backend:/app/backend:ro
+      - ../../contracts:/app/contracts:ro
+    depends_on: { valhalla-vn: { condition: service_healthy } }
+    command:
+      - /bin/sh
+      - -c
+      - "pip install --no-cache-dir --quiet starlette==1.10.0 pydantic==2.13.4 httpx==0.28.1 uvicorn==0.34.0 cryptography==44.0.0 && exec uvicorn backend.api.app:app --host 0.0.0.0 --port 8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    mem_limit: 512m
+    restart: unless-stopped
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.60.2
+    container_name: navi2-meilisearch
+    ports: ["127.0.0.1:7700:7700"]
+    environment:
+      MEILI_DB_PATH: "/data/meili_data"
+      MEILI_ENV: "${MEILI_ENV:-development}"
+      MEILI_MASTER_KEY: "${MEILI_MASTER_KEY:-}"
+      MEILI_NO_ANALYTICS: "true"
+    volumes: ["valhalla_data:/data"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7700/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 1g
+    restart: unless-stopped
+
+  martin:
+    # Minimal distroless-style image without curl/wget; probe 127.0.0.1:3000/health externally.
+    image: ghcr.io/maplibre/martin:v0.15.0
+    container_name: navi2-martin
+    profiles: ["tiles"]
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - ../tiles/martin.yaml:/config/martin.yaml:ro
+      - valhalla_data:/data:ro
+    command: ["--config", "/config/martin.yaml"]
+    mem_limit: 512m
+    restart: unless-stopped
+
+volumes:
+  valhalla_data: { external: true, name: "${VALHALLA_DATA_VOLUME:-navi2_poc_d1}" }
