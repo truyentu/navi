@@ -33,12 +33,12 @@ function createP2pBridge(opts) {
   var platform = null;
   var bright = ioMod.createBrightnessDriver();
   var started = false;
+  var sessionEpoch = 0;
   var receiverRegistered = false;
   var isTransferring = false;
   var unlockTimerId = null;
   var txQueue = [];
   var capSeq = 0;
-  var lastNowMs = nowFn();
   var stats = {
     rxFrames: 0, txFrames: 0, txFailed: 0,
     droppedFrames: 0, forceUnlocks: 0, queuedTx: 0
@@ -76,16 +76,17 @@ function createP2pBridge(opts) {
     }
 
     isTransferring = true;
+    var myEpoch = sessionEpoch;
     var completed = false;
     function onDone(ok) {
-      if (completed || !started) return;
+      if (completed || !started || myEpoch !== sessionEpoch) return;
       completed = true;
       finishCurrentTx(ok);
     }
 
     unlockTimerId = timers.setTimeout(function () {
+      if (completed || !started || myEpoch !== sessionEpoch) return;
       unlockTimerId = null;
-      if (completed || !started) return;
       completed = true;
       stats.forceUnlocks += 1;
       stats.txFailed += 1;
@@ -98,8 +99,10 @@ function createP2pBridge(opts) {
       client.send(msg, {
         // Wear Engine fires onSuccess upon native submit; delivery finishes in onSendResult(207/206) or timeout.
         onSuccess: function () {},
+        onSendProgress: function () {},
         onFailure: function () { onDone(false); },
         onSendResult: function (res) {
+          if (!started || myEpoch !== sessionEpoch) return;
           var code = ioMod.parseSendResultCode(res);
           onDone(code === 207 || code === 0);
         }
@@ -134,7 +137,7 @@ function createP2pBridge(opts) {
     onWatchEventBase64: function (b64) { enqueueBase64Tx(b64); },
     onScreenPolicyChange: function (policy) {
       var vmPhase = fsm ? fsm.getViewModel().phase : 'IDLE';
-      bright.apply(platform, policy, vmPhase, lastNowMs);
+      bright.apply(platform, policy, vmPhase, nowFn());
     }
   });
 
@@ -148,8 +151,8 @@ function createP2pBridge(opts) {
   }
 
   function handleIncomingMessage(rawMsg, overrideNowMs) {
+    if (!started) return { ok: false, error: 'bridge_stopped' };
     var ts = typeof overrideNowMs === 'number' ? overrideNowMs : nowFn();
-    lastNowMs = ts;
     var b64 = ioMod.extractIncomingBase64(rawMsg);
     if (!b64 || b64.length > MAX_BASE64_CHARS) {
       stats.droppedFrames += 1;
@@ -177,6 +180,8 @@ function createP2pBridge(opts) {
 
   function start() {
     if (started) return;
+    sessionEpoch += 1;
+    var myEpoch = sessionEpoch;
     started = true;
     platform = ioMod.resolvePlatform(cfg.platform);
     var vm0 = fsm.getViewModel();
@@ -197,7 +202,7 @@ function createP2pBridge(opts) {
     try {
       client.registerReceiver({
         onSuccess: function () {
-          if (!started) {
+          if (!started || myEpoch !== sessionEpoch) {
             safeUnregister(client);
             return;
           }
@@ -206,16 +211,17 @@ function createP2pBridge(opts) {
           if (onRegistered) onRegistered(true);
         },
         onFailure: function () {
-          if (!started) return;
+          if (!started || myEpoch !== sessionEpoch) return;
           receiverRegistered = false;
           if (onRegistered) onRegistered(false);
         },
         onReceiveMessage: function (data) {
-          if (!started) return;
+          if (!started || myEpoch !== sessionEpoch) return;
           handleIncomingMessage(data, nowFn());
         }
       });
     } catch (_eReg) {
+      if (!started || myEpoch !== sessionEpoch) return;
       receiverRegistered = false;
       if (onRegistered) onRegistered(false);
     }
@@ -223,7 +229,6 @@ function createP2pBridge(opts) {
 
   function tick(nowMs) {
     var ts = typeof nowMs === 'number' ? nowMs : nowFn();
-    lastNowMs = ts;
     var res = fsm.tick(ts);
     var vm = fsm.getViewModel();
     bright.apply(platform, vm.screenPolicy, vm.phase, ts);
@@ -233,7 +238,6 @@ function createP2pBridge(opts) {
 
   function triggerTemporaryWake(durationMs, nowMs) {
     var ts = typeof nowMs === 'number' ? nowMs : nowFn();
-    lastNowMs = ts;
     var span = typeof durationMs === 'number' && durationMs > 0 ? durationMs : 4000;
     bright.wakeUntil(ts + span);
     var vm = fsm.getViewModel();
@@ -241,6 +245,7 @@ function createP2pBridge(opts) {
   }
 
   function stop() {
+    sessionEpoch += 1;
     started = false;
     bright.reset();
     clearUnlockTimer();

@@ -4,7 +4,7 @@
 // and $media:icon resources, and packages self-contained ES5.1 sources + filtered tokens/SVGs
 // (0 .ets/.mc) into reproducible unsigned bundle zips in watches/huawei-lite-js/dist/.
 // Note: Final signed .hap/.app compilation requires DevEco Studio 3.1 IDE + Huawei Enterprise cert (Wave 2 PoC-H2).
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,7 +44,19 @@ function validateTargetConfig(target) {
   }
 }
 
+function resolvePythonBin() {
+  const candidates = [];
+  if (process.env.PYTHON) candidates.push(process.env.PYTHON);
+  candidates.push('python3', 'python');
+  for (const cmd of candidates) {
+    const res = spawnSync(cmd, ['-c', 'import sys; sys.exit(0)'], { stdio: 'ignore' });
+    if (res && res.status === 0) return cmd;
+  }
+  throw new Error('Missing Python 3 interpreter (tried PYTHON, python3, python)');
+}
+
 function buildDeterministicZipDirect(targetDir, sharedDir, outZip) {
+  const pythonBin = resolvePythonBin();
   const py = [
     'import os, sys, zipfile',
     'target_dir, shared_dir, out_zip, old_imp, new_imp = sys.argv[1:6]',
@@ -68,6 +80,9 @@ function buildDeterministicZipDirect(targetDir, sharedDir, outZip) {
     'with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:',
     '    for arc, full in entries:',
     '        info = zipfile.ZipInfo(arc, date_time=(2026, 12, 18, 0, 0, 0))',
+    '        info.create_system = 3',
+    '        info.create_version = 20',
+    '        info.extract_version = 20',
     '        info.compress_type = zipfile.ZIP_DEFLATED',
     '        info.external_attr = 0o644 << 16',
     '        raw = open(full, "rb").read()',
@@ -89,7 +104,7 @@ function buildDeterministicZipDirect(targetDir, sharedDir, outZip) {
     'if not has_icon:',
     '    raise RuntimeError("Missing src/main/resources/base/media/icon.png")',
   ].join('\n');
-  execFileSync('python', [
+  execFileSync(pythonBin, [
     '-c', py, targetDir, sharedDir, outZip, REPO_PAGE_IMPORT, STAGED_PAGE_IMPORT,
   ], { stdio: 'pipe' });
 }

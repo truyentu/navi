@@ -16,29 +16,44 @@ const TMP_OUT = path.join(REPO_ROOT, 'debug_output', 'design-tokens');
 const TOKENS_DIR = path.join(LITE_ROOT, 'shared', 'tokens');
 const ALLOWED_FILES = ['tokens_es5.js', 'asset_manifest.json'];
 
+function assertNoForbiddenAssets(dir, rootDir) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      assertNoForbiddenAssets(full, rootDir);
+    } else if (ent.name.endsWith('.ets') || ent.name.endsWith('.mc')) {
+      const rel = path.relative(rootDir, full).replace(/\\/g, '/');
+      throw new Error(`Forbidden M14 asset leaked into M13 tokens dir: ${rel}`);
+    }
+  }
+}
+
 function copyFilteredAssets() {
   execFileSync(process.execPath, [BUILD_SCRIPT, '--out-dir', TMP_OUT], {
     cwd: REPO_ROOT,
     stdio: 'pipe',
   });
-  fs.mkdirSync(path.join(TOKENS_DIR, 'icons-svg'), { recursive: true });
+  const dstSvgDir = path.join(TOKENS_DIR, 'icons-svg');
+  fs.mkdirSync(dstSvgDir, { recursive: true });
   for (const name of ALLOWED_FILES) {
     fs.copyFileSync(path.join(TMP_OUT, name), path.join(TOKENS_DIR, name));
   }
   const srcSvgDir = path.join(TMP_OUT, 'icons-svg');
-  const dstSvgDir = path.join(TOKENS_DIR, 'icons-svg');
-  let svgCount = 0;
+  const expectedSvgs = new Set();
   for (const entry of fs.readdirSync(srcSvgDir).sort()) {
     if (!entry.endsWith('.svg')) continue;
+    expectedSvgs.add(entry);
     fs.copyFileSync(path.join(srcSvgDir, entry), path.join(dstSvgDir, entry));
-    svgCount += 1;
   }
-  for (const entry of fs.readdirSync(TOKENS_DIR)) {
-    if (entry.endsWith('.ets') || entry.endsWith('.mc')) {
-      throw new Error(`Forbidden M14 asset leaked into M13 tokens dir: ${entry}`);
+  let removedStaleSvgs = 0;
+  for (const existing of fs.readdirSync(dstSvgDir).sort()) {
+    if (existing.endsWith('.svg') && !expectedSvgs.has(existing)) {
+      fs.unlinkSync(path.join(dstSvgDir, existing));
+      removedStaleSvgs += 1;
     }
   }
-  return { copiedFiles: ALLOWED_FILES.length, svgCount };
+  assertNoForbiddenAssets(TOKENS_DIR, TOKENS_DIR);
+  return { copiedFiles: ALLOWED_FILES.length, svgCount: expectedSvgs.size, removedStaleSvgs };
 }
 
 const stats = copyFilteredAssets();

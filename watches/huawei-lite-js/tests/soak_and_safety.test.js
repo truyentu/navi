@@ -9,6 +9,7 @@ var cp = require('node:child_process');
 
 var navPageMod = require('../shared/pages/nav_page.js');
 var uwpMod = require('../shared/generated/uwp.js');
+var hlp = require('./test_helpers.js');
 
 var LITE_ROOT = path.resolve(__dirname, '..');
 var REPO_ROOT = path.resolve(LITE_ROOT, '..', '..');
@@ -16,16 +17,12 @@ var MOCK_PHONE = path.join(REPO_ROOT, 'sim-mock', 'navi-mock-phone', 'mock_phone
 var VERIFY_SCRIPT = path.join(LITE_ROOT, 'scripts', 'verify-es5.mjs');
 var SHA_MANIFEST = path.join(REPO_ROOT, 'watches', 'WATCH_ARTIFACTS_SHA256.txt');
 
-function makeSoakHarness() {
+function makeSoakHarness(getNowFn) {
   var sent = [];
   var receiver = null;
   var drawCalls = 0;
-  var timers = {
-    setTimeout: function (fn) { if (typeof fn === 'function') timers.lastFn = fn; return 1; },
-    clearTimeout: function () {},
-    setInterval: function () { return 1; },
-    clearInterval: function () {}
-  };
+  var vibCount = 0;
+  var timers = hlp.makeVirtualTimers(getNowFn);
   var ctx = {
     fillStyle: '', strokeStyle: '', lineWidth: 1,
     fillRect: function () { drawCalls += 1; },
@@ -40,7 +37,7 @@ function makeSoakHarness() {
       unregisterReceiver: function () { receiver = null; },
       send: function (msg, cb) { sent.push(msg.data || msg); if (cb && cb.onSendResult) cb.onSendResult({ code: 207 }); }
     },
-    vibrator: { vibrate: function () {} },
+    vibrator: { vibrate: function () { vibCount += 1; } },
     brightness: { setKeepScreenOn: function () {}, setValue: function () {} }
   };
   return {
@@ -49,6 +46,7 @@ function makeSoakHarness() {
     platform: platform,
     refs: { navCanvas: { getContext: function () { return ctx; } } },
     getDrawCalls: function () { return drawCalls; },
+    getVibCount: function () { return vibCount; },
     deliver: function (b64) { if (receiver && receiver.onReceiveMessage) receiver.onReceiveMessage({ data: b64 }); }
   };
 }
@@ -80,8 +78,8 @@ function buildVec03B64(seq, ptCount) {
 }
 
 test('full-stack Watch Fit 5 page replays mock_phone.py --mode trip --encoding BASE64_WRAP', function () {
-  var h = makeSoakHarness();
   var now = 10000;
+  var h = makeSoakHarness(function () { return now; });
   var page = navPageMod.createLiteNavPage({
     archetype: 'RECT', screenW: 408, screenH: 480, cornerRadiusPx: 68,
     platform: h.platform, timers: h.timers, nowFn: function () { return now; }
@@ -90,12 +88,13 @@ test('full-stack Watch Fit 5 page replays mock_phone.py --mode trip --encoding B
   page.onInit();
   page.runDeferredBoot();
 
-  var raw = cp.execFileSync('python', [MOCK_PHONE, '--mode', 'trip', '--encoding', 'BASE64_WRAP', '--format', 'jsonl'], {
+  var raw = cp.execFileSync(hlp.resolvePythonBin(), [MOCK_PHONE, '--mode', 'trip', '--encoding', 'BASE64_WRAP', '--format', 'jsonl'], {
     cwd: REPO_ROOT, encoding: 'utf8'
   });
   raw.trim().split(/\r?\n/).forEach(function (line) {
     now += 1000;
     h.deliver(JSON.parse(line).data);
+    h.timers.flushDue(now);
   });
 
   assert.equal(page.phase, 'NAVIGATING');
@@ -106,11 +105,13 @@ test('full-stack Watch Fit 5 page replays mock_phone.py --mode trip --encoding B
   assert.equal(page.callCaller, 'Trần Thị Thu Hà');
   assert.ok(h.getDrawCalls() >= 1);
   page.onDestroy();
+  assert.equal(h.timers.activeTimeouts(), 0);
+  assert.equal(h.timers.activeIntervals(), 0);
 });
 
-test('R3 soak: 8h Idle (0 TX, 0 canvas draws) + 60-min 1Hz Vector Nav (3,600 frames x 4Hz ticks <= 3,601 canvas draws)', function () {
-  var h = makeSoakHarness();
+test('R3 soak: 8h Idle + 60-min 1Hz Vector Nav with haptic/CallAlert leaks 0 timers & stays <= 1Hz', function () {
   var now = 50000;
+  var h = makeSoakHarness(function () { return now; });
   var page = navPageMod.createLiteNavPage({
     archetype: 'RECT', screenW: 408, screenH: 480, cornerRadiusPx: 68,
     platform: h.platform, timers: h.timers, nowFn: function () { return now; }
@@ -120,38 +121,55 @@ test('R3 soak: 8h Idle (0 TX, 0 canvas draws) + 60-min 1Hz Vector Nav (3,600 fra
   page.runDeferredBoot();
   var sentAtBoot = h.sent.length; // Only initial 0x01 caps
 
-  // 8-hour Idle silence: 480 1-minute ticks -> 0 spurious TX, 0 canvas draws
+  // 8-hour Idle silence: 480 1-minute ticks -> 0 spurious TX, 0 canvas draws, 0 leaked timeouts
   for (var m = 0; m < 480; m += 1) {
     now += 60000;
     page.runTick(now);
+    h.timers.flushDue(now);
   }
   assert.equal(h.sent.length, sentAtBoot);
   assert.equal(h.getDrawCalls(), 0);
   assert.equal(page.phase, 'IDLE');
+  assert.equal(h.timers.activeTimeouts(), 0);
+  assert.equal(h.timers.activeIntervals(), 1);
 
-  // 60-min 1 Hz navigation (3,600s) with 45-pt 0x03 BASE64_WRAP + 4 Hz (250 ms) countdown ticks
+  // 60-min 1 Hz navigation (3,600s) with 45-pt 0x03 + 4 Hz ticks + interleaved haptic & 0x06 CallAlert
   var vecPayload = buildVec03B64(1, 45);
   var navPayloads = [
     buildNav02B64(1, 350, 'Xa lộ Hà Nội 1'),
-    buildNav02B64(2, 340, 'Xa lộ Hà Nội 2'),
+    hlp.encodeNav02B64(2, 340, 0x81, 5, 'Xa lộ Hà Nội 2'),
     buildNav02B64(3, 330, 'Xa lộ Hà Nội 3')
   ];
+  var callRingB64 = hlp.encodeCall06B64(9, 77, 0x01, 'Trần Thu Hà');
+  var callEndB64 = hlp.encodeCall06B64(10, 77, 0x02, 'Trần Thu Hà');
   for (var sec = 0; sec < 3600; sec += 1) {
     now += 250;
     h.deliver(navPayloads[sec % 3]);
     h.deliver(vecPayload);
+    if (sec === 600 || sec === 1800) h.deliver(callRingB64);
+    if (sec === 605 || sec === 1805) h.deliver(callEndB64);
+    h.timers.flushDue(now);
     for (var sub = 1; sub <= 3; sub += 1) {
       now += 250;
       page.runTick(now);
+      h.timers.flushDue(now);
     }
   }
+  now += 1000;
+  h.timers.flushDue(now);
 
   assert.equal(page.phase, 'NAVIGATING');
   assert.equal(page.watchStyle, 'MAP_VISUAL');
+  assert.equal(page.callVisible, false);
   assert.ok(page.steps.length <= 6);
+  assert.ok(h.getVibCount() > 0, 'haptic scheduler must fire during soak');
   assert.equal(h.sent.length, sentAtBoot); // Zero spurious TX or drought errors
   assert.ok(h.getDrawCalls() > 0 && h.getDrawCalls() <= 3601, 'canvas draws must stay <= 1 Hz: ' + h.getDrawCalls());
+  assert.equal(h.timers.activeTimeouts(), 0, 'zero leaked timeouts after 60-min soak');
+  assert.equal(h.timers.activeIntervals(), 1);
   page.onDestroy();
+  assert.equal(h.timers.activeTimeouts(), 0);
+  assert.equal(h.timers.activeIntervals(), 0);
 });
 
 test('verify-es5.mjs passes acorn --ecma5 on ALL .js files in watches/huawei-lite-js/ and catches negative violations', function () {
@@ -170,7 +188,7 @@ test('verify-es5.mjs passes acorn --ecma5 on ALL .js files in watches/huawei-lit
   });
   var neg = JSON.parse(negRaw);
   assert.equal(neg.ok, true);
-  assert.ok(neg.rejectedCount >= 7);
+  assert.ok(neg.rejectedCount >= 14);
 });
 
 test('deterministic unsigned DevEco 3.1 bundles match WATCH_ARTIFACTS_SHA256.txt and exclude M14 .ets/.mc', function () {
@@ -182,9 +200,13 @@ test('deterministic unsigned DevEco 3.1 bundles match WATCH_ARTIFACTS_SHA256.txt
   var py = [
     'import json, sys, zipfile',
     'with zipfile.ZipFile(sys.argv[1]) as z:',
-    '    names = sorted(z.namelist())',
+    '    infos = z.infolist()',
+    '    names = sorted(i.filename for i in infos)',
+    '    sys_set = sorted(set(i.create_system for i in infos))',
+    '    ver_set = sorted(set(i.create_version for i in infos))',
+    '    dt_set = [list(d) for d in sorted(set(i.date_time for i in infos))]',
     '    cfg = json.loads(z.read("src/main/config.json").decode("utf-8"))',
-    '    print(json.dumps({"names": names, "compat": cfg["app"]["apiVersion"]["compatible"], "win": cfg["module"]["distroFilter"]["screenWindow"]["value"]}))'
+    '    print(json.dumps({"names": names, "sys": sys_set, "ver": ver_set, "dt": dt_set, "compat": cfg["app"]["apiVersion"]["compatible"], "win": cfg["module"]["distroFilter"]["screenWindow"]["value"]}))'
   ].join('\n');
 
   targets.forEach(function (t) {
@@ -193,9 +215,12 @@ test('deterministic unsigned DevEco 3.1 bundles match WATCH_ARTIFACTS_SHA256.txt
     var actualHash = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
     assert.ok(shaText.indexOf(actualHash + '  ' + t.rel) >= 0, 'SHA-256 mismatch in manifest for ' + t.rel);
 
-    var info = JSON.parse(cp.execFileSync('python', ['-c', py, full], { encoding: 'utf8' }));
+    var info = JSON.parse(cp.execFileSync(hlp.resolvePythonBin(), ['-c', py, full], { encoding: 'utf8' }));
     assert.equal(info.compat, 6);
     assert.deepEqual(info.win, [t.win]);
+    assert.deepEqual(info.sys, [3], 'ZipInfo create_system must be pinned to 3 across OSes');
+    assert.deepEqual(info.ver, [20], 'ZipInfo create_version must be pinned to 20 across OSes');
+    assert.deepEqual(info.dt, [[2026, 12, 18, 0, 0, 0]]);
     assert.ok(info.names.indexOf('src/main/js/default/pages/index/index.hml') >= 0);
     assert.ok(info.names.indexOf('src/main/js/default/shared/generated/fsm.js') >= 0);
     assert.ok(info.names.indexOf('src/main/js/default/shared/tokens/tokens_es5.js') >= 0);

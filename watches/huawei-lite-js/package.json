@@ -8,6 +8,9 @@
     "sync-tokens": "node scripts/sync-tokens.mjs",
     "verify:es5": "node scripts/verify-es5.mjs",
     "build:bundles": "node scripts/package-targets.mjs",
-    "test": "node scripts/verify-es5.mjs && node --test tests/*.test.js"
+    "test": "node scripts/package-targets.mjs && node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "acorn": "^8.14.0"
   }
 }

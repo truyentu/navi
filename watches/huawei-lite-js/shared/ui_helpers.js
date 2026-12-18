@@ -3,6 +3,9 @@
 // Consumes filtered tokens_es5.js synced from contracts/design-tokens/tokens.json.
 
 var tokens = require('./tokens/tokens_es5.js');
+var safeAreaMod = require('./generated/safe_area.js');
+
+var COMPASS_GLYPHS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
 
 var STYLE_LABELS = {
   MAP_VISUAL: 'Bản đồ',
@@ -101,27 +104,48 @@ function formatStepItems(steps) {
   return out;
 }
 
+function rotateManeuverGlyph(glyph, rotationDeg) {
+  var idx = COMPASS_GLYPHS.indexOf(glyph);
+  if (idx < 0) return glyph;
+  var step = rotationDeg === 90 ? 2 : (rotationDeg === 180 ? 4 : (rotationDeg === 270 ? 6 : 0));
+  return COMPASS_GLYPHS[(idx + step) % 8];
+}
+
 function computePhysicalStage(archetype, screenW, screenH, layout, callBannerPct) {
-  // ace_engine_lite renders inside fixed physical screenW*screenH (408*480 / 466*466).
-  // Lock stageW/stageH to physical display bounds so 90/270 deg rotation never clips controls.
-  var padX = layout && typeof layout.padX === 'number' ? layout.padX : 16;
-  var padY = layout && typeof layout.padY === 'number' ? layout.padY : 16;
+  // ace_engine_lite API 6 renders inside fixed physical screenW*screenH (408*480 / 466*466)
+  // without CSS transform:rotate. Lock stageW/stageH to physical bounds, compute chord-safe
+  // widths for ROUND via M1-W2 safe_area, and size canvasH to stay strictly within innerH.
+  var basePadX = layout && typeof layout.padX === 'number' ? layout.padX : 16;
+  var basePadY = layout && typeof layout.padY === 'number' ? layout.padY : 16;
+  var box = layout && layout.canvasBox ? layout.canvasBox : { w: screenW - 32, h: 176 };
+  var isLand = Boolean(layout && layout.isLandscape);
+  var padX = basePadX;
+  var padY = basePadY;
   var innerW = Math.max(64, screenW - 2 * padX);
   var innerH = Math.max(64, screenH - 2 * padY);
-  var box = layout && layout.canvasBox ? layout.canvasBox : { w: innerW, h: 176 };
-  var isLand = Boolean(layout && layout.isLandscape);
+  var topRowW = innerW;
+  var midRowW = innerW;
+  var bottomBarW = innerW;
   var canvasW;
   var canvasH;
 
   if (archetype === 'ROUND') {
-    canvasW = Math.min(box.w, Math.floor(innerW * 0.56));
-    canvasH = Math.min(box.h, Math.floor(innerH * 0.37));
+    var diam = screenW < screenH ? screenW : screenH;
+    var roundPad = basePadX > 0 ? basePadX : 16;
+    padX = roundPad;
+    padY = Math.max(roundPad, Math.round(diam * 0.10));
+    innerH = Math.max(64, screenH - 2 * padY);
+    topRowW = Math.max(120, safeAreaMod.computeRoundChordWidth(diam, padY, roundPad));
+    bottomBarW = Math.max(120, safeAreaMod.computeRoundChordWidth(diam, diam - padY, roundPad));
+    midRowW = Math.max(topRowW, safeAreaMod.computeRoundChordWidth(diam, padY + 38, roundPad));
+    canvasW = Math.min(box.w, Math.floor(midRowW * (isLand ? 0.62 : 0.60)));
+    canvasH = Math.min(box.h, Math.floor(innerH * (isLand ? 0.36 : 0.30)));
   } else if (isLand) {
     canvasW = Math.min(box.w, Math.floor(innerW * 0.68));
-    canvasH = Math.min(box.h, Math.floor(innerH * 0.44));
+    canvasH = Math.min(box.h, Math.floor(innerH * 0.40));
   } else {
     canvasW = Math.min(box.w, innerW);
-    canvasH = Math.min(box.h, Math.floor(innerH * 0.41));
+    canvasH = Math.min(box.h, Math.floor(innerH * 0.33));
   }
   var pct = typeof callBannerPct === 'number' && callBannerPct >= 35 && callBannerPct <= 40 ? callBannerPct : 38;
   return {
@@ -129,6 +153,9 @@ function computePhysicalStage(archetype, screenW, screenH, layout, callBannerPct
     stageH: screenH,
     padX: padX,
     padY: padY,
+    topRowW: topRowW,
+    midRowW: midRowW,
+    bottomBarW: bottomBarW,
     canvasW: Math.max(64, canvasW),
     canvasH: Math.max(64, canvasH),
     callBannerH: Math.round((screenH * pct) / 100)
@@ -140,6 +167,7 @@ module.exports = {
   STYLE_LABELS: STYLE_LABELS,
   POWER_LABELS: POWER_LABELS,
   getManeuverInfo: getManeuverInfo,
+  rotateManeuverGlyph: rotateManeuverGlyph,
   buildZoneBadge: buildZoneBadge,
   getRouteColor: getRouteColor,
   clampClockPx: clampClockPx,

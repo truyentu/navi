@@ -6,20 +6,33 @@ var BRIGHTNESS_NORMAL = 180;
 var BRIGHTNESS_DIM = 40;
 var BRIGHTNESS_OLED_SLEEP = 5;
 
-function safeRequireModule(modName) {
+function loadSystemVibrator() {
   try {
-    return require(modName);
+    return require('@system.vibrator');
   } catch (_e) {
     return null;
   }
 }
 
+function loadSystemBrightness() {
+  try {
+    return require('@system.brightness');
+  } catch (_e) {
+    return null;
+  }
+}
+
+function unwrapWearEngine(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (typeof raw.P2pClient !== 'function' && raw.default && typeof raw.default === 'object') {
+    return raw.default;
+  }
+  return raw;
+}
+
 function resolveWearEngineSdk(base) {
-  var sdk = base.wearEngine ||
-    safeRequireModule('../wear_engine/wearengine.js') ||
-    safeRequireModule('./wearengine.js') ||
-    safeRequireModule('wearengine') ||
-    null;
+  var globalSdk = typeof wearEngine !== 'undefined' ? wearEngine : null;
+  var sdk = unwrapWearEngine(base.wearEngine) || unwrapWearEngine(globalSdk) || null;
 
   var P2pCtor = (sdk && typeof sdk.P2pClient === 'function')
     ? sdk.P2pClient
@@ -45,12 +58,18 @@ function resolveWearEngineSdk(base) {
 function resolvePlatform(overrides) {
   var base = overrides || {};
   var we = resolveWearEngineSdk(base);
+  var vib = base.vibrator !== undefined ? base.vibrator : loadSystemVibrator();
+  var bri = base.brightness !== undefined ? base.brightness : loadSystemBrightness();
+  if (vib && typeof vib.vibrate !== 'function' && vib.default) vib = vib.default;
+  if (bri && typeof bri.setValue !== 'function' && typeof bri.setKeepScreenOn !== 'function' && bri.default) {
+    bri = bri.default;
+  }
   return {
     p2pClient: we.p2pClient,
     Message: we.Message,
     Builder: we.Builder,
-    vibrator: base.vibrator || safeRequireModule('@system.vibrator'),
-    brightness: base.brightness || safeRequireModule('@system.brightness')
+    vibrator: vib || null,
+    brightness: bri || null
   };
 }
 
@@ -138,19 +157,23 @@ function createBrightnessDriver() {
       else if (policy && policy.powerMode === 'TRUE_BLACK_OLED') targetVal = BRIGHTNESS_OLED_SLEEP;
     }
     if (typeof platform.brightness.setKeepScreenOn === 'function' && lastKeepOn !== keepOn) {
-      lastKeepOn = keepOn;
-      try { platform.brightness.setKeepScreenOn({ keepScreenOn: keepOn }); } catch (_e1) {}
+      try {
+        platform.brightness.setKeepScreenOn({ keepScreenOn: keepOn });
+        lastKeepOn = keepOn;
+      } catch (_e1) {}
     }
     if (typeof platform.brightness.setValue === 'function' && lastBrightness !== targetVal) {
-      lastBrightness = targetVal;
-      try { platform.brightness.setValue({ value: targetVal }); } catch (_e2) {}
+      try {
+        platform.brightness.setValue({ value: targetVal });
+        lastBrightness = targetVal;
+      } catch (_e2) {}
     }
   }
 
   return {
     apply: apply,
     wakeUntil: function (untilMs) { tempWakeUntilMs = untilMs; },
-    reset: function () { tempWakeUntilMs = 0; }
+    reset: function () { tempWakeUntilMs = 0; lastKeepOn = null; lastBrightness = null; }
   };
 }
 

@@ -1,24 +1,24 @@
 <stack class="root-round" style="background-color: {{bgColor}};">
-  <div class="stage-round {{rotClass}}" style="padding-left: {{padX}}px; padding-right: {{padX}}px; padding-top: {{padY}}px; padding-bottom: {{padY}}px; background-color: {{bgColor}};">
+  <div class="stage-round" style="padding-left: {{padX}}px; padding-right: {{padX}}px; padding-top: {{padY}}px; padding-bottom: {{padY}}px; background-color: {{bgColor}};">
     <!-- Non-Blocking Safe-Boot Splash -->
     <div class="idle-box" if="{{showSplash}}">
-      <text class="idle-clock" style="font-size: {{clockPx}}px;">{{clockText}}</text>
+      <text class="idle-clock">{{clockText}}</text>
       <text class="idle-lunar">{{lunarLine}}</text>
       <text class="splash-hint">{{bootStatusText}}</text>
       <text class="target-tag">{{targetLabel}}</text>
     </div>
 
-    <!-- Idle Mode: Clock + 1-line Offline Vietnamese Lunar Calendar -->
+    <!-- Idle Mode: Clock + 1-line Offline Vietnamese Lunar Calendar + Connection Status -->
     <div class="idle-box" if="{{showIdle}}">
       <text class="idle-clock">{{clockText}}</text>
       <text class="idle-lunar">{{lunarLine}}</text>
-      <text class="idle-hint">{{streetText}}</text>
+      <text class="idle-hint">{{bootStatusText}}</text>
       <text class="target-tag">{{targetLabel}}</text>
     </div>
 
-    <!-- Active Navigation & Arrived Mode (Chord-Safe Round Layout) -->
+    <!-- Active Navigation & Arrived Mode (Chord-Safe Round 466*466 Layout) -->
     <div class="nav-round" if="{{showNav}}">
-      <div class="top-row">
+      <div class="top-row" style="width: {{topRowW}}px;">
         <text class="clock-sm" style="font-size: {{clockPx}}px;">{{clockText}}</text>
         <text class="pwr-pill" onclick="onCyclePowerMode">{{powerLabel}}</text>
         <text class="rain-pill" onclick="onToggleRainLock">{{rainPillText}}</text>
@@ -28,38 +28,54 @@
       <text class="link-warn" if="{{showLinkWarn}}">{{linkState}}</text>
       <text class="detach-tag" if="{{watchDetached}}">TẠM RỜI</text>
 
-      <!-- Inscribed Vector <canvas> 1 Hz (< 20 KB RAM) -->
-      <div class="canvas-wrap" if="{{showCanvas}}" onclick="onCanvasTap">
-        <canvas ref="navCanvas" class="nav-canvas" style="width: {{canvasW}}px; height: {{canvasH}}px;"></canvas>
-      </div>
-
-      <div class="hud-box" onclick="onCanvasTap">
-        <text class="style-chip" style="color: {{accentColor}};">{{styleLabel}}</text>
-        <div class="turn-row">
-          <text class="{{arrowClass}}" style="color: {{accentColor}};">{{maneuverGlyph}}</text>
-          <text class="dist-val" style="color: {{accentColor}};">{{distanceText}}</text>
+      <div class="{{navLayoutClass}}" style="width: {{midRowW}}px;">
+        <div class="{{hudColClass}}" if="{{showSpeedBefore}}">
+          <div class="{{speedBoxClass}}">
+            <text class="{{speedValClass}}">{{speedKph}} km/h</text>
+            <div class="{{limitBadgeClass}}" if="{{hasSpeedLimit}}" style="border-color: {{speedLimitBorder}};">
+              <text class="{{limitTxtClass}}">{{speedLimitKph}}</text>
+            </div>
+            <text class="{{etaValClass}}">{{etaText}} · {{remKmText}}</text>
+          </div>
         </div>
-        <text class="maneuver-lbl">{{maneuverLabel}}</text>
-        <text class="lane-next" if="{{showLaneNext}}">{{nextManeuverText}}</text>
-        <text class="street-val">{{streetText}}</text>
-        <text class="zone-val" if="{{hasZoneBadge}}">{{zoneBadge}}</text>
-      </div>
 
-      <div class="{{speedBoxClass}}">
-        <text class="speed-val">{{speedKph}} km/h</text>
-        <div class="limit-badge" if="{{hasSpeedLimit}}" style="border-color: {{speedLimitBorder}};">
-          <text class="limit-txt">{{speedLimitKph}}</text>
+        <div class="{{mapColClass}}">
+          <!-- Inscribed Vector <canvas> 1 Hz (< 20 KB RAM) -->
+          <div class="canvas-wrap" if="{{showCanvas}}" onclick="onCanvasTap">
+            <canvas ref="navCanvas" class="nav-canvas" style="width: {{canvasW}}px; height: {{canvasH}}px;"></canvas>
+          </div>
+
+          <div class="hud-box" onclick="onCanvasTap">
+            <text class="style-chip" style="color: {{accentColor}};">{{styleLabel}}</text>
+            <div class="turn-row">
+              <text class="{{arrowClass}}" style="color: {{accentColor}};">{{maneuverGlyph}}</text>
+              <text class="dist-val" style="color: {{accentColor}};">{{distanceText}}</text>
+            </div>
+            <text class="maneuver-lbl">{{maneuverLabel}}</text>
+            <text class="lane-next" if="{{showLaneNext}}">{{nextManeuverText}}</text>
+            <text class="street-val">{{streetText}}</text>
+            <text class="zone-val" if="{{hasZoneBadge}}">{{zoneBadge}}</text>
+          </div>
         </div>
-        <text class="eta-val">{{etaText}} · {{remKmText}}</text>
+
+        <div class="{{hudColClass}}" if="{{showSpeedAfter}}">
+          <div class="{{speedBoxClass}}">
+            <text class="{{speedValClass}}">{{speedKph}} km/h</text>
+            <div class="{{limitBadgeClass}}" if="{{hasSpeedLimit}}" style="border-color: {{speedLimitBorder}};">
+              <text class="{{limitTxtClass}}">{{speedLimitKph}}</text>
+            </div>
+            <text class="{{etaValClass}}">{{etaText}} · {{remKmText}}</text>
+          </div>
+        </div>
       </div>
 
-      <div class="step-list" if="{{stepListVisible}}">
+      <div class="step-list" if="{{stepListVisible}}" style="width: {{midRowW}}px;">
         <div class="step-item" for="{{steps}}" tid="id">
           <text class="step-txt">{{$item.text}}</text>
         </div>
       </div>
 
-      <div class="bottom-bar" if="{{showBottomBar}}">
+      <div class="bottom-bar" if="{{showBottomBar}}" style="width: {{bottomBarW}}px;">
         <input class="ctl-btn" type="button" value="Kiểu" onclick="onCycleStyle" />
         <input class="ctl-btn" type="button" value="Lộ trình" onclick="onToggleStepList" />
         <input class="ctl-btn" type="button" value="Xoay {{rotationDeg}}°" onclick="onRotateScreen" />

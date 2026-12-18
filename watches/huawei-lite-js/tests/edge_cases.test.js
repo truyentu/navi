@@ -2,11 +2,18 @@
 
 var test = require('node:test');
 var assert = require('node:assert/strict');
+var fs = require('node:fs');
+var path = require('node:path');
 
 var navPageMod = require('../shared/pages/nav_page.js');
 var bridgeMod = require('../shared/p2p_bridge.js');
 var canvasMod = require('../shared/canvas_renderer.js');
+var uiMod = require('../shared/ui_helpers.js');
+var safeAreaMod = require('../shared/generated/safe_area.js');
 var uwpMod = require('../shared/generated/uwp.js');
+var h = require('./test_helpers.js');
+
+var LITE_ROOT = path.resolve(__dirname, '..');
 
 function makeTimers() {
   var id = 1;
@@ -48,6 +55,7 @@ test('unresponsive Huawei Health clears splash at 3000ms boot_timeout; onFailure
   assert.equal(p1.bootSplashVisible, true);
   t1.fireTimeout(3000);
   assert.equal(p1.bootSplashVisible, false);
+  assert.ok(p1.bootStatusText.indexOf('offline') >= 0);
   p1.onDestroy();
 
   // Case 2: registerReceiver invokes onFailure -> immediately exits splash with Vietnamese status
@@ -157,4 +165,98 @@ test('canvas_renderer rotates LANE_HUD_3D and RADAR_SPLIT_SPORT geometry across 
   assert.ok(arcsAt0[0].y < 150);
   assert.ok(arcsAt90[0].x > 150);
   assert.equal(arcsAt90[0].y, 150);
+});
+
+test('BLOCKER 4 & MAJOR 8: HML/CSS class parity, 4-rotation synced layout, vertical landscape HUD, step-list & round chords', function () {
+  var dirs = [
+    path.join(LITE_ROOT, 'targets', 'entry-rect', 'src', 'main', 'js', 'default', 'pages', 'index'),
+    path.join(LITE_ROOT, 'targets', 'entry-round', 'src', 'main', 'js', 'default', 'pages', 'index')
+  ];
+  var dynClasses = [
+    'nav-port', 'nav-land', 'col-full', 'col-map-land', 'col-hud-land', 'arrow-lg', 'arrow-md',
+    'speed-row', 'speed-col-land', 'radar-box', 'radar-box-land', 'speed-val', 'speed-val-land',
+    'limit-badge', 'limit-badge-land', 'limit-txt', 'limit-txt-land', 'eta-val', 'eta-val-land'
+  ];
+  var mixedClassRe = new RegExp('class="[^"]*\\s+\\{\\{');
+  var inlineClockRe = new RegExp('class="idle-clock"\\s+style="');
+  var staticClassRe = new RegExp('class="([a-z0-9-]+)"', 'g');
+  dirs.forEach(function (dir) {
+    var hml = fs.readFileSync(path.join(dir, 'index.hml'), 'utf8');
+    var css = fs.readFileSync(path.join(dir, 'index.css'), 'utf8');
+    assert.equal(hml.indexOf('rotClass'), -1, 'dead rotClass must be removed');
+    assert.equal(mixedClassRe.test(hml), false, 'must not mix static and dynamic class');
+    assert.equal(inlineClockRe.test(hml), false, 'Splash & Idle clock font-size must match');
+    assert.ok(hml.indexOf('{{bootStatusText}}') >= 0);
+    dynClasses.forEach(function (cls) {
+      assert.ok(css.indexOf('.' + cls + ' ') >= 0 || css.indexOf('.' + cls + '{') >= 0, 'missing CSS .' + cls);
+    });
+    var staticMatches = hml.match(staticClassRe) || [];
+    staticMatches.forEach(function (m) {
+      var cls = m.slice(7, -1);
+      assert.ok(css.indexOf('.' + cls + ' ') >= 0 || css.indexOf('.' + cls + '{') >= 0, 'missing static CSS .' + cls);
+    });
+  });
+
+  var now = 30000;
+  var timers = h.makeVirtualTimers(function () { return now; });
+  var rx = null;
+  var rectPage = navPageMod.createLiteNavPage({
+    archetype: 'RECT', screenW: 408, screenH: 480, cornerRadiusPx: 68,
+    timers: timers, nowFn: function () { return now; },
+    platform: { p2pClient: { registerReceiver: function (cb) { rx = cb; cb.onSuccess(); }, send: function (_m, cb) { cb.onSendResult(207); } } }
+  });
+  rectPage.onInit();
+  rectPage.onReady();
+  timers.fireByDelay(200);
+  rx.onReceiveMessage({ data: h.encodeNav02B64(1, 250, 0x81, 0) }); // maneuverId=3 ('←')
+  assert.equal(rectPage.maneuverGlyph, '←');
+  assert.equal(rectPage.showCanvas, true);
+  assert.ok(rectPage.canvasH <= 145);
+
+  rectPage.onToggleStepList();
+  assert.equal(rectPage.stepListVisible, true);
+  assert.equal(rectPage.showCanvas, false);
+  rectPage.onToggleStepList();
+  assert.equal(rectPage.showCanvas, true);
+
+  rectPage.onRotateScreen(); // 90 deg: ALL 4 styles use vertical column inside 28% width
+  var expectedLandBox = {
+    MAP_VISUAL: 'speed-col-land', ARROW_MINIMAL: 'speed-col-land',
+    LANE_HUD_3D: 'speed-col-land', RADAR_SPLIT_SPORT: 'radar-box-land'
+  };
+  for (var si = 0; si < 4; si += 1) {
+    assert.equal(rectPage.speedBoxClass, expectedLandBox[rectPage.watchStyle]);
+    assert.equal(rectPage.speedValClass, 'speed-val-land');
+    assert.equal(rectPage.limitBadgeClass, 'limit-badge-land');
+    assert.equal(rectPage.etaValClass, 'eta-val-land');
+    rectPage.onCycleStyle();
+  }
+  assert.equal(rectPage.maneuverGlyph, '↑');
+  assert.equal(rectPage.showSpeedBefore, false);
+  assert.equal(rectPage.showSpeedAfter, true);
+
+  rectPage.onRotateScreen(); // 180 deg
+  assert.equal(rectPage.maneuverGlyph, '→');
+  assert.equal(rectPage.showSpeedBefore, true);
+  assert.equal(rectPage.showSpeedAfter, false);
+
+  rectPage.onRotateScreen(); // 270 deg
+  assert.equal(rectPage.speedBoxClass, 'speed-col-land');
+  assert.equal(rectPage.maneuverGlyph, '↓');
+  assert.equal(rectPage.showSpeedBefore, true);
+  assert.equal(rectPage.showSpeedAfter, false);
+  rectPage.onDestroy();
+
+  [0, 90, 180, 270].forEach(function (deg) {
+    var layout = safeAreaMod.computeSafeLayout('ROUND', 466, 466, 233, deg, 'AUTO_ECO');
+    var phys = uiMod.computePhysicalStage('ROUND', 466, 466, layout, 38);
+    var maxTopChord = safeAreaMod.computeRoundChordWidth(466, phys.padY, 16);
+    var maxBotChord = safeAreaMod.computeRoundChordWidth(466, 466 - phys.padY, 16);
+    var maxMidChord = safeAreaMod.computeRoundChordWidth(466, phys.padY + 38, 16);
+    assert.ok(phys.topRowW > 0 && phys.topRowW <= maxTopChord);
+    assert.ok(phys.bottomBarW > 0 && phys.bottomBarW <= maxBotChord);
+    assert.ok(phys.midRowW > 0 && phys.midRowW <= maxMidChord);
+    assert.ok(Math.sqrt(Math.pow(phys.topRowW / 2, 2) + Math.pow(233 - phys.padY, 2)) < 233);
+    assert.ok(Math.sqrt(Math.pow(phys.midRowW / 2, 2) + Math.pow(233 - (phys.padY + 38), 2)) < 233);
+  });
 });

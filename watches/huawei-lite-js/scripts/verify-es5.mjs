@@ -21,9 +21,9 @@ const ON_INIT_RE = /\bonInit\s*(?::\s*function\s*)?\([^)]*\)\s*\{([^}]{0,1200})\
 const PING_RE = /P2pClient\.ping\s*\(/;
 const INTERVAL_RE = /\bsetInterval\s*\([^,]+,\s*(\d+)\s*\)/g;
 const NEG_MARGIN_RE = /margin(?:-[a-z]+)?\s*:\s*[^;{}]*?(?<=[\s:])-\d*\.?\d/i;
-const ES6_STDLIB_RE = /\b(?:Object\.assign|Array\.from|Number\.isNaN|Number\.isFinite|new\s+Map|new\s+Set|Symbol\s*\(|Promise\b|globalThis\b)|\.(?:includes|find|findIndex|padStart|padEnd|startsWith|endsWith)\s*\(/;
+const ES6_STDLIB_RE = /\b(?:Object\.(?:assign|values|entries|fromEntries)|Array\.from|Array\.prototype\.fill|String\.prototype\.repeat|Math\.trunc|Number\.isNaN|Number\.isFinite|new\s+(?:Map|Set|WeakMap|Proxy|TextDecoder)|WeakMap\b|Proxy\b|TextDecoder\b|Symbol\s*\(|Promise\b|globalThis\b)|\.(?:includes|find|findIndex|padStart|padEnd|startsWith|endsWith|repeat)\s*\(|(?<!\bctx)\.fill\s*\(\s*[^)\s]/;
 const CROSS_VENDOR_RE = new RegExp(
-  'huawei-next-' + 'arkts|@(?:k' + 'it|oh' + 'os)\\.wear' + 'engine|' +
+  'huawei-next-' + 'arkts|@(?:k' + 'it|oh' + 'os)\\.|' +
   'xiao' + 'mi-|amaz' + 'fit-|gar' + 'min-|wear' + 'os-',
   'i'
 );
@@ -112,6 +112,27 @@ function checkConfigContent(rel, text, fullPath) {
         }
       }
     }
+  } else if (name === 'build-profile.json5') {
+    let bp;
+    try { bp = JSON.parse(text); } catch { return [...errs, `${rel}: invalid JSON5/JSON`]; }
+    const normRel = rel.replace(/\\/g, '/');
+    if (normRel.startsWith('targets/')) {
+      if (bp?.apiType !== 'faMode') errs.push(`${rel}: module build-profile must set apiType="faMode"`);
+    } else if (Array.isArray(bp?.app?.products) && bp.app.products.length > 0) {
+      for (const prod of bp.app.products) {
+        if (prod?.apiVersion?.compatible !== 6) {
+          errs.push(`${rel}: product ${prod?.name || '?'} apiVersion.compatible must be 6`);
+        }
+        if (typeof prod?.apiVersion?.target === 'number' && prod.apiVersion.target > 6) {
+          errs.push(`${rel}: product ${prod?.name || '?'} apiVersion.target > 6`);
+        }
+      }
+    } else if (bp?.apiVersion) {
+      if (bp.apiVersion.compatible !== 6) errs.push(`${rel}: apiVersion.compatible must be 6`);
+      if (typeof bp.apiVersion.target === 'number' && bp.apiVersion.target > 6) errs.push(`${rel}: apiVersion.target > 6`);
+    } else {
+      errs.push(`${rel}: root build-profile missing app.products[*].apiVersion.compatible=6`);
+    }
   }
   return errs;
 }
@@ -135,6 +156,12 @@ function runSelfTestNegatives(acornBin) {
     { name: 'deveco6_token', errs: checkConfigContent('build-profile.json5', '{"' + 'compile' + 'SdkVersion":"6.0.0"}', null) },
     { name: 'neg_margin_css', errs: checkUiContent('targets/entry-rect/index.css', '.a { margin-top: -6px; }\n') },
     { name: 'cross_vendor', errs: checkJsContent('shared/bad.js', '// @' + 'kit.wear' + 'engine\nvar a = 1;\n', acornBin, null) },
+    { name: 'cross_vendor_ohos', errs: checkJsContent('shared/bad.js', '// @' + 'ohos.router\nvar a = 1;\n', acornBin, null) },
+    { name: 'es6_obj_values', errs: checkJsContent('shared/bad.js', 'var v = Object.values({});\n', acornBin, null) },
+    { name: 'es6_array_fill', errs: checkJsContent('shared/bad.js', 'var a = new Array(4).fill(0);\n', acornBin, null) },
+    { name: 'es6_repeat_trunc', errs: checkJsContent('shared/bad.js', 'var s = "x".repeat(Math.trunc(2.5));\n', acornBin, null) },
+    { name: 'es6_weakmap_proxy', errs: checkJsContent('shared/bad.js', 'var w = new WeakMap(); var d = new TextDecoder();\n', acornBin, null) },
+    { name: 'build_profile_api7', errs: checkConfigContent('build-profile.json5', '{"app":{"products":[{"name":"default","apiVersion":{"compatible":7,"target":7}}]}}', null) },
   ];
   const missed = cases.filter((c) => c.errs.length === 0).map((c) => c.name);
   if (missed.length > 0) throw new Error(`Negative self-test failed to reject: ${missed.join(', ')}`);
@@ -157,8 +184,8 @@ function main(argv) {
       errors.push(`${rel}: forbidden M14 file inside M13`);
       continue;
     }
-    const text = fs.readFileSync(full, 'utf8');
     if (ext === '.js') {
+      const text = fs.readFileSync(full, 'utf8');
       const bytes = fs.statSync(full).size;
       const lines = text.split(/\r?\n/).length;
       if (bytes >= MAX_JS_BYTES) errors.push(`${rel}: ${bytes} bytes >= ${MAX_JS_BYTES}`);
@@ -166,8 +193,10 @@ function main(argv) {
       errors.push(...checkJsContent(rel, text, acornBin, full));
       jsFiles.push({ file: rel, bytes, lines, ecma5: 'PASS' });
     } else if (ext === '.hml' || ext === '.css') {
+      const text = fs.readFileSync(full, 'utf8');
       errors.push(...checkUiContent(rel, text));
     } else if (base === 'config.json' || base === 'build-profile.json5' || base === 'app.json5') {
+      const text = fs.readFileSync(full, 'utf8');
       errors.push(...checkConfigContent(rel, text, full));
     }
   }

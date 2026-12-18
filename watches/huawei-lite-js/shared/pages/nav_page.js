@@ -50,9 +50,20 @@ function createLiteNavPage(opts) {
     }
   }
 
+  function scheduleDeferredPaint(pageCtx) {
+    clearPendingPaint();
+    pendingPaintTimerId = timers.setTimeout(function () {
+      pendingPaintTimerId = null;
+      if (!bridge || !isVisible || !pageCtx.showCanvas) return;
+      paintCanvas(pageCtx, bridge.getViewModel(), nowFn(), true);
+    }, DOM_PAINT_DELAY_MS);
+  }
+
   function paintCanvas(pageCtx, vm, ts, force) {
+    if (!isVisible) { clearPendingPaint(); return; }
     var mounted = Boolean(pageCtx.showCanvas);
-    var resized = mounted && (tracker.prevCanvasW !== pageCtx.canvasW || tracker.prevCanvasH !== pageCtx.canvasH);
+    var resized = mounted && tracker.prevShowCanvas &&
+      (tracker.prevCanvasW !== pageCtx.canvasW || tracker.prevCanvasH !== pageCtx.canvasH);
     var newlyShown = mounted && !tracker.prevShowCanvas;
     tracker.prevShowCanvas = mounted;
     tracker.prevCanvasW = pageCtx.canvasW;
@@ -64,14 +75,11 @@ function createLiteNavPage(opts) {
     if (hasRef) {
       try {
         var c2d = pageCtx.$refs.navCanvas.getContext('2d');
-        renderer.render(c2d, vm, ts, Boolean(force || resized), { w: pageCtx.canvasW, h: pageCtx.canvasH });
+        renderer.render(c2d, vm, ts, Boolean(force || resized || newlyShown), { w: pageCtx.canvasW, h: pageCtx.canvasH });
       } catch (_e) {}
+      if (resized) scheduleDeferredPaint(pageCtx);
     } else if ((newlyShown || resized) && pendingPaintTimerId === null) {
-      pendingPaintTimerId = timers.setTimeout(function () {
-        pendingPaintTimerId = null;
-        if (!bridge || !isVisible || !pageCtx.showCanvas) return;
-        paintCanvas(pageCtx, bridge.getViewModel(), nowFn(), true);
-      }, DOM_PAINT_DELAY_MS);
+      scheduleDeferredPaint(pageCtx);
     }
   }
 
@@ -92,9 +100,11 @@ function createLiteNavPage(opts) {
     paintCanvas(pageCtx, vm, ts, forceCanvas);
   }
 
-  function resetRuntimeState() {
+  function teardownRuntime() {
     clearPendingPaint();
     stopTickTimer();
+    if (bootCtrl) { bootCtrl.destroy(); bootCtrl = null; }
+    if (bridge) { bridge.stop(); bridge = null; }
     isVisible = true;
     tracker.lastStepsRev = -1;
     tracker.prevShowCanvas = false;
@@ -107,7 +117,7 @@ function createLiteNavPage(opts) {
     data: binder.copyPlainFields(initial),
 
     onInit: function () {
-      resetRuntimeState();
+      teardownRuntime();
       var fresh = binder.buildInitialData(archetype, screenW, screenH, cornerRadiusPx, nowFn());
       var keys = Object.keys(fresh);
       for (var i = 0; i < keys.length; i += 1) this[keys[i]] = fresh[keys[i]];
@@ -118,9 +128,10 @@ function createLiteNavPage(opts) {
       if (bridge) return;
       bridge = bridgeMod.createP2pBridge({
         archetype: archetype, screenW: screenW, screenH: screenH, cornerRadiusPx: cornerRadiusPx,
+        peerPkgName: cfg.peerPkgName, peerFingerPrint: cfg.peerFingerPrint,
         platform: cfg.platform, timers: timers, nowFn: nowFn,
         onRegistered: function (ok) {
-          if (!ok) binder.setIfChanged(self, 'bootStatusText', 'Chưa kết nối Huawei Health');
+          binder.setIfChanged(self, 'bootStatusText', ok ? 'Đã sẵn sàng · Chờ lộ trình' : 'Chưa kết nối Huawei Health');
           if (bootCtrl) bootCtrl.markReady(ok ? 'p2p_registered' : 'p2p_failed');
         },
         onViewUpdate: function (vm, eventTs) {
@@ -138,7 +149,10 @@ function createLiteNavPage(opts) {
       bootCtrl = bootMod.createSafeBootController({
         timers: timers,
         onRegisterP2p: function () { self.runDeferredBoot(); },
-        onSplashStateChange: function (visible) {
+        onSplashStateChange: function (visible, reason) {
+          if (!visible && reason === 'boot_timeout') {
+            binder.setIfChanged(self, 'bootStatusText', 'Chế độ chờ offline');
+          }
           binder.setIfChanged(self, 'bootSplashVisible', visible);
           binder.syncSplashFlags(self);
         },
@@ -156,21 +170,20 @@ function createLiteNavPage(opts) {
       isVisible = false;
       clearPendingPaint();
       stopTickTimer();
+      renderer.resetThrottle();
     },
 
     onBackPress: function () {
       if (this.stepListVisible && bridge) {
         bridge.fsm.toggleStepList();
-        syncUi(this, bridge.getViewModel(), nowFn(), false);
+        syncUi(this, bridge.getViewModel(), nowFn(), true);
         return true;
       }
       return false;
     },
 
     onDestroy: function () {
-      resetRuntimeState();
-      if (bootCtrl) { bootCtrl.destroy(); bootCtrl = null; }
-      if (bridge) { bridge.stop(); bridge = null; }
+      teardownRuntime();
     },
 
     runTick: function (overrideMs) {
@@ -181,7 +194,7 @@ function createLiteNavPage(opts) {
 
     getTickPeriodMs: function () { return tickPeriodMs; },
     onCycleStyle: function () { if (bridge && !this.rainLock) { var ts = nowFn(); bridge.fsm.cycleWatchStyle(ts); syncUi(this, bridge.getViewModel(), ts, true); } },
-    onToggleStepList: function () { if (bridge) { bridge.fsm.toggleStepList(); syncUi(this, bridge.getViewModel(), nowFn(), false); } },
+    onToggleStepList: function () { if (bridge) { bridge.fsm.toggleStepList(); var vm = bridge.getViewModel(); syncUi(this, vm, nowFn(), !vm.stepListVisible); } },
     onRotateScreen: function () { if (bridge && !this.rainLock) { var ts = nowFn(); bridge.fsm.rotateNext(); syncUi(this, bridge.getViewModel(), ts, true); } },
     onCyclePowerMode: function () { if (bridge && !this.rainLock) { bridge.fsm.cyclePowerMode(); syncUi(this, bridge.getViewModel(), nowFn(), false); } },
     onToggleRainLock: function () { if (bridge) { bridge.fsm.setRainLock(!this.rainLock); syncUi(this, bridge.getViewModel(), nowFn(), false); } },

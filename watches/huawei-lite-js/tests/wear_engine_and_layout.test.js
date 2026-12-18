@@ -11,52 +11,9 @@ var ioMod = require('../shared/platform_io.js');
 var bridgeMod = require('../shared/p2p_bridge.js');
 var canvasMod = require('../shared/canvas_renderer.js');
 var navPageMod = require('../shared/pages/nav_page.js');
-var uwpMod = require('../shared/generated/uwp.js');
+var hlp = require('./test_helpers.js');
 
 var REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
-
-function makeTimers() {
-  var id = 1;
-  var tos = [];
-  var ivs = [];
-  return {
-    setTimeout: function (fn, ms) { var t = { id: id, fn: fn, ms: ms, c: false }; id += 1; tos.push(t); return t.id; },
-    clearTimeout: function (tid) { for (var i = 0; i < tos.length; i += 1) { if (tos[i].id === tid) tos[i].c = true; } },
-    setInterval: function (fn, ms) { var t = { id: id, fn: fn, ms: ms, c: false }; id += 1; ivs.push(t); return t.id; },
-    clearInterval: function (tid) { for (var i = 0; i < ivs.length; i += 1) { if (ivs[i].id === tid) ivs[i].c = true; } },
-    fireTimeout: function (ms) {
-      var snap = tos.length;
-      for (var i = 0; i < snap; i += 1) {
-        if (!tos[i].c && tos[i].ms === ms) { tos[i].c = true; tos[i].fn(); }
-      }
-    },
-    activeIntervals: function () {
-      var n = 0;
-      for (var i = 0; i < ivs.length; i += 1) { if (!ivs[i].c) n += 1; }
-      return n;
-    }
-  };
-}
-
-function encodeNav02B64(seq, distM) {
-  var s = Buffer.from('Điện Biên Phủ', 'utf8');
-  var b = [0xA1, 0x02, seq & 0xFF, 0x81, 42, 0, 232, 3, 144, 1, 50, 0, 0, 0, 6, 0,
-    distM & 0xFF, (distM >>> 8) & 0xFF, 0, 0, 9, 0, 25, 0, 90, 0, 0, 1, 0, s.length];
-  for (var i = 0; i < s.length; i += 1) b.push(s[i]);
-  b.push(uwpMod.crc8Ccitt(b, b.length));
-  return uwpMod.encodeBase64Wrap(b, 1024);
-}
-
-function encodeVec03B64(seq, ptCount) {
-  var b = [0xA1, 0x03, seq & 0xFF, 0x01, 150, 0, 0, 0, 0, 0, ptCount, 1, 1];
-  for (var i = 0; i < ptCount; i += 1) {
-    b.push((-90 + i * 4) & 0xFF, (90 - i * 4) & 0xFF);
-  }
-  b.push((-120) & 0xFF, 0, 120, 0);
-  b.push(100, (-100) & 0xFF, 2);
-  b.push(uwpMod.crc8Ccitt(b, b.length));
-  return uwpMod.encodeBase64Wrap(b, 1024);
-}
 
 test('platform_io resolves Wear Engine Message/Builder, getData(), rejects isFileType, fails closed on parseSendResultCode', function () {
   function FakeBuilder() { this.desc = ''; }
@@ -133,7 +90,7 @@ test('p2p_bridge preserves 1-in-flight across onSuccess->onSendResult(206/207) a
   br2.start();
   br2.stop();
   deferredReg.onSuccess();
-  deferredReg.onReceiveMessage({ data: encodeNav02B64(1, 200) });
+  deferredReg.onReceiveMessage({ data: hlp.encodeNav02B64(1, 200, 0x81, 0, 'Điện Biên Phủ') });
   assert.equal(br2.getStats().receiverRegistered, false);
   assert.equal(br2.getStats().rxFrames, 0);
   assert.equal(regEvents.length, 0);
@@ -151,8 +108,8 @@ test('p2p_bridge preserves 1-in-flight across onSuccess->onSendResult(206/207) a
 });
 
 test('Fit 5 408*480 rotation locks physical stage, scales canvas, prevents runTick double-draw & reopens cleanly', function () {
-  var timers = makeTimers();
   var now = 20000;
+  var timers = hlp.makeVirtualTimers(function () { return now; });
   var draws = 0;
   var outOfBounds = 0;
   var receiver = null;
@@ -179,19 +136,19 @@ test('Fit 5 408*480 rotation locks physical stage, scales canvas, prevents runTi
   });
   page.onInit();
   page.onReady();
-  timers.fireTimeout(200);
+  timers.fireByDelay(200);
 
-  receiver.onReceiveMessage({ data: encodeNav02B64(1, 220) });
-  receiver.onReceiveMessage({ data: encodeVec03B64(2, 45) });
+  receiver.onReceiveMessage({ data: hlp.encodeNav02B64(1, 220, 0x81, 0, 'Điện Biên Phủ') });
+  receiver.onReceiveMessage({ data: hlp.encodeVec03B64(2, 45) });
   assert.equal(page.showCanvas, true);
   assert.equal(draws, 0);
   page.$refs = { navCanvas: { getContext: function () { return fakeCtx; } } };
-  timers.fireTimeout(32);
+  timers.fireByDelay(32);
   assert.equal(draws, 1);
 
   for (var r = 0; r < 4; r += 1) {
     now += 1000;
-    receiver.onReceiveMessage({ data: encodeVec03B64(3 + r, 45) });
+    receiver.onReceiveMessage({ data: hlp.encodeVec03B64(3 + r, 45) });
     page.onRotateScreen();
     assert.equal(page.stageW, 408);
     assert.equal(page.stageH, 480);
@@ -199,7 +156,7 @@ test('Fit 5 408*480 rotation locks physical stage, scales canvas, prevents runTi
   }
   assert.equal(outOfBounds, 0);
 
-  now += 4000; // now=28000; overrideMs=26000 (< nowFn, > 1000ms since last draw, < 5s drought)
+  now += 4000;
   draws = 0;
   page.runTick(26000);
   assert.equal(draws, 1);
@@ -236,15 +193,16 @@ test('Fit 5 408*480 rotation locks physical stage, scales canvas, prevents runTi
   assert.equal(arcs, 1);
 });
 
-test('packaged entry-rect & entry-round zips boot cleanly in-memory with valid icon.png, faMode build-profile & tid HML', function () {
+test('packaged entry-rect & entry-round zips run full boot + 0x02/0x03/0x06 + render inside pure ES5 vm', function () {
   var py = [
     'import base64, json, sys, zipfile',
     'with zipfile.ZipFile(sys.argv[1]) as z:',
     '    print(json.dumps({n: base64.b64encode(z.read(n)).decode("ascii") for n in sorted(z.namelist())}))'
   ].join('\n');
 
-  function loadZipModule(files, entryPosix) {
+  function loadZipInEs5Vm(files, entryPosix, vmGlobals) {
     var cache = {};
+    var ctx = vm.createContext(vmGlobals);
     function req(fromPosix, spec) {
       if (spec.charAt(0) !== '.') throw new Error('external_mod_' + spec);
       var target = path.posix.normalize(path.posix.join(path.posix.dirname(fromPosix), spec));
@@ -254,19 +212,21 @@ test('packaged entry-rect & entry-round zips boot cleanly in-memory with valid i
       var mod = { exports: {} };
       cache[target] = mod;
       var src = Buffer.from(files[target], 'base64').toString('utf8');
-      var fn = vm.runInNewContext('(function(require, module, exports){' + src + '\n})', {
-        setTimeout: setTimeout, clearTimeout: clearTimeout, setInterval: setInterval, clearInterval: clearInterval,
-        Date: Date, Math: Math, Array: Array, Object: Object, Number: Number, String: String, Boolean: Boolean, RegExp: RegExp, Error: Error
-      }, { filename: target });
+      var fn = vm.runInContext('(function(require, module, exports){' + src + '\n})', ctx, { filename: target });
       fn(function (s) { return req(target, s); }, mod, mod.exports);
       return mod.exports;
     }
     return req('src/main/js/default/pages/index/__boot__', './' + path.posix.basename(entryPosix));
   }
 
+  var nav02 = hlp.encodeNav02B64(1, 240, 0x81, 0, 'Điện Biên Phủ');
+  var vec03 = hlp.encodeVec03B64(2, 18);
+  var call06 = hlp.encodeCall06B64(3, 88, 0x01, 'Lan Anh');
+  var pyBin = hlp.resolvePythonBin();
+
   ['watches/huawei-lite-js/dist/entry-rect-408x480-unsigned-bundle.zip',
     'watches/huawei-lite-js/dist/entry-round-466x466-unsigned-bundle.zip'].forEach(function (rel) {
-    var files = JSON.parse(cp.execFileSync('python', ['-c', py, path.join(REPO_ROOT, rel)], { encoding: 'utf8' }));
+    var files = JSON.parse(cp.execFileSync(pyBin, ['-c', py, path.join(REPO_ROOT, rel)], { encoding: 'utf8' }));
     var bp = JSON.parse(Buffer.from(files['build-profile.json5'], 'base64').toString('utf8'));
     assert.equal(bp.apiType, 'faMode');
     var icon = Buffer.from(files['src/main/resources/base/media/icon.png'], 'base64');
@@ -276,11 +236,50 @@ test('packaged entry-rect & entry-round zips boot cleanly in-memory with valid i
     var cfg = JSON.parse(Buffer.from(files['src/main/config.json'], 'base64').toString('utf8'));
     assert.ok(cfg.module.abilities[0].skills[0].actions.indexOf('action.system.home') >= 0);
 
-    var pageObj = loadZipModule(files, 'src/main/js/default/pages/index/index.js');
-    assert.equal(typeof pageObj.onInit, 'function');
+    var vmTimers = hlp.makeVirtualTimers(function () { return 50000; });
+    var vmReceiver = null;
+    var vmSent = [];
+    var vmDraws = 0;
+    function VmP2p() {}
+    VmP2p.prototype.setPeerPkgName = function () {};
+    VmP2p.prototype.setPeerFingerPrint = function () {};
+    VmP2p.prototype.registerReceiver = function (cb) { vmReceiver = cb; cb.onSuccess(); };
+    VmP2p.prototype.unregisterReceiver = function () { vmReceiver = null; };
+    VmP2p.prototype.send = function (m, cb) { vmSent.push(m); cb.onSendResult(207); };
+    function VmMsg() {}
+    function VmBld() {}
+    VmBld.prototype.setDescription = function (d) { this.description = d; };
+    var vmCanvasCtx = {
+      fillStyle: '', strokeStyle: '', lineWidth: 1,
+      fillRect: function () { vmDraws += 1; }, beginPath: function () {}, moveTo: function () {},
+      lineTo: function () {}, closePath: function () {}, arc: function () {}, stroke: function () {}, fill: function () {}
+    };
+
+    var pageObj = loadZipInEs5Vm(files, 'src/main/js/default/pages/index/index.js', {
+      setTimeout: vmTimers.setTimeout, clearTimeout: vmTimers.clearTimeout,
+      setInterval: vmTimers.setInterval, clearInterval: vmTimers.clearInterval,
+      P2pClient: VmP2p, Message: VmMsg, Builder: VmBld
+    });
+    pageObj.$refs = { navCanvas: { getContext: function () { return vmCanvasCtx; } } };
     pageObj.onInit();
     assert.equal(pageObj.phase, 'IDLE');
     assert.equal(pageObj.bootSplashVisible, true);
+    pageObj.onReady();
+    assert.equal(vmTimers.fireByDelay(200), 1);
+    assert.equal(vmSent.length, 1);
+    assert.equal(pageObj.bootSplashVisible, false);
+
+    vmReceiver.onReceiveMessage({ data: nav02 });
+    vmReceiver.onReceiveMessage({ data: vec03 });
+    vmReceiver.onReceiveMessage({ data: call06 });
+    assert.equal(pageObj.phase, 'NAVIGATING');
+    assert.equal(pageObj.streetText, 'Điện Biên Phủ');
+    assert.equal(pageObj.callVisible, true);
+    assert.equal(pageObj.showCanvas, true);
+    assert.ok(vmDraws >= 1, 'canvas render() must draw inside pure ES5 vm sandbox');
+
     pageObj.onDestroy();
+    assert.equal(vmTimers.activeTimeouts(), 0);
+    assert.equal(vmTimers.activeIntervals(), 0);
   });
 });

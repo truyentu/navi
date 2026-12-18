@@ -8,9 +8,20 @@ var cp = require('node:child_process');
 var bootMod = require('../shared/boot.js');
 var bridgeMod = require('../shared/p2p_bridge.js');
 var uwpMod = require('../shared/generated/uwp.js');
+var h = require('./test_helpers.js');
 
 var REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 var MOCK_PHONE = path.join(REPO_ROOT, 'sim-mock', 'navi-mock-phone', 'mock_phone.py');
+var cachedTripLines = null;
+
+function getTripJsonlLines() {
+  if (cachedTripLines) return cachedTripLines;
+  var raw = cp.execFileSync(h.resolvePythonBin(), [
+    MOCK_PHONE, '--mode', 'trip', '--encoding', 'BASE64_WRAP', '--format', 'jsonl'
+  ], { cwd: REPO_ROOT, encoding: 'utf8' });
+  cachedTripLines = raw.trim().split(/\r?\n/);
+  return cachedTripLines;
+}
 
 function makeFakeTimers() {
   var nextId = 1;
@@ -218,11 +229,8 @@ test('p2p_bridge registers P2pClient lazily, sends 0x01 Fit5/Round caps, 0 sync 
   assert.equal(br.getStats().droppedFrames, 2);
 
   // Replay full live mock_phone.py --mode trip --encoding BASE64_WRAP
-  var raw = cp.execFileSync('python', [MOCK_PHONE, '--mode', 'trip', '--encoding', 'BASE64_WRAP', '--format', 'jsonl'], {
-    cwd: REPO_ROOT, encoding: 'utf8'
-  });
   var ts = 10000;
-  raw.trim().split(/\r?\n/).forEach(function (line) {
+  getTripJsonlLines().forEach(function (line) {
     ts += 1000;
     plat.deliverMessage({ data: JSON.parse(line).data });
   });
@@ -270,13 +278,8 @@ test('p2p_bridge enforces 1-in-flight TX queue with 1500ms force-unlock and 4-mo
   assert.equal(br.getStats().forceUnlocks, 1);
 
   // Verify 4 power modes brightness: AUTO_ECO -> DIM_SLEEP (40) -> TRUE_BLACK_OLED (5) -> ALWAYS_ON (180)
-  br.handleIncomingMessage({
-    data: uwpMod.encodeBase64Wrap(uwpMod.decodeBase64(cp.execFileSync('python', [
-      MOCK_PHONE, '--mode', 'trip', '--encoding', 'BASE64_WRAP', '--format', 'jsonl'
-    ], { cwd: REPO_ROOT, encoding: 'utf8' }).trim().split(/\r?\n/)[1] && JSON.parse(cp.execFileSync('python', [
-      MOCK_PHONE, '--mode', 'trip', '--encoding', 'BASE64_WRAP', '--format', 'jsonl'
-    ], { cwd: REPO_ROOT, encoding: 'utf8' }).trim().split(/\r?\n/)[1]).data), 1024)
-  }, 6000);
+  var navFrameB64 = JSON.parse(getTripJsonlLines()[1]).data;
+  br.handleIncomingMessage({ data: navFrameB64 }, 6000);
   br.fsm.cyclePowerMode(); // DIM_SLEEP
   assert.equal(plat.brightVals[plat.brightVals.length - 1], 40);
   br.fsm.cyclePowerMode(); // TRUE_BLACK_OLED

@@ -1,22 +1,22 @@
 <stack class="root" style="background-color: {{bgColor}};">
-  <div class="stage {{rotClass}}" style="width: {{stageW}}px; height: {{stageH}}px; padding-left: {{padX}}px; padding-right: {{padX}}px; padding-top: {{padY}}px; padding-bottom: {{padY}}px; background-color: {{bgColor}};">
+  <div class="stage" style="width: {{stageW}}px; height: {{stageH}}px; padding-left: {{padX}}px; padding-right: {{padX}}px; padding-top: {{padY}}px; padding-bottom: {{padY}}px; background-color: {{bgColor}};">
     <!-- Non-Blocking Safe-Boot Splash (auto-exits on P2P register or 3s boot_timeout) -->
     <div class="splash-box" if="{{showSplash}}">
-      <text class="idle-clock" style="font-size: {{clockPx}}px;">{{clockText}}</text>
+      <text class="idle-clock">{{clockText}}</text>
       <text class="idle-lunar">{{lunarLine}}</text>
       <text class="splash-hint">{{bootStatusText}}</text>
       <text class="target-tag">{{targetLabel}}</text>
     </div>
 
-    <!-- Idle Mode: Clock + 1-line Offline Vietnamese Lunar Calendar -->
+    <!-- Idle Mode: Clock + 1-line Offline Vietnamese Lunar Calendar + Connection Status -->
     <div class="idle-box" if="{{showIdle}}">
       <text class="idle-clock">{{clockText}}</text>
       <text class="idle-lunar">{{lunarLine}}</text>
-      <text class="idle-hint">{{streetText}}</text>
+      <text class="idle-hint">{{bootStatusText}}</text>
       <text class="target-tag">{{targetLabel}}</text>
     </div>
 
-    <!-- Active Navigation & Arrived Mode (locked to physical 408*480; 72:28 body split when 90/270 deg) -->
+    <!-- Active Navigation & Arrived Mode (physical 408*480; 0/90/180/270 synced layout + canvas) -->
     <div class="nav-shell" if="{{showNav}}">
       <div class="top-row">
         <text class="clock-sm" style="font-size: {{clockPx}}px;">{{clockText}}</text>
@@ -31,8 +31,18 @@
       </div>
 
       <div class="{{navLayoutClass}}">
+        <div class="{{hudColClass}}" if="{{showSpeedBefore}}">
+          <div class="{{speedBoxClass}}">
+            <text class="{{speedValClass}}">{{speedKph}} km/h</text>
+            <div class="{{limitBadgeClass}}" if="{{hasSpeedLimit}}" style="border-color: {{speedLimitBorder}};">
+              <text class="{{limitTxtClass}}">{{speedLimitKph}}</text>
+            </div>
+            <text class="{{etaValClass}}">{{etaText}} · {{remKmText}}</text>
+          </div>
+        </div>
+
         <div class="{{mapColClass}}">
-          <!-- Vector <canvas> 1 Hz (< 20 KB RAM): mounted only for MAP_VISUAL (!eco) / LANE_HUD_3D / RADAR -->
+          <!-- Vector <canvas> 1 Hz (< 20 KB RAM): hidden when ARROW_MINIMAL, Eco pill, or Step List open -->
           <div class="canvas-wrap" if="{{showCanvas}}" onclick="onCanvasTap">
             <canvas ref="navCanvas" class="nav-canvas" style="width: {{canvasW}}px; height: {{canvasH}}px;"></canvas>
           </div>
@@ -50,25 +60,25 @@
           </div>
         </div>
 
-        <div class="{{hudColClass}}">
+        <div class="{{hudColClass}}" if="{{showSpeedAfter}}">
           <div class="{{speedBoxClass}}">
-            <text class="speed-val">{{speedKph}} km/h</text>
-            <div class="limit-badge" if="{{hasSpeedLimit}}" style="border-color: {{speedLimitBorder}};">
-              <text class="limit-txt">{{speedLimitKph}}</text>
+            <text class="{{speedValClass}}">{{speedKph}} km/h</text>
+            <div class="{{limitBadgeClass}}" if="{{hasSpeedLimit}}" style="border-color: {{speedLimitBorder}};">
+              <text class="{{limitTxtClass}}">{{speedLimitKph}}</text>
             </div>
-            <text class="eta-val">{{etaText}} · {{remKmText}}</text>
+            <text class="{{etaValClass}}">{{etaText}} · {{remKmText}}</text>
           </div>
         </div>
       </div>
 
-      <!-- Step List Drawer (hidden when Rain Lock active) -->
+      <!-- Step List Drawer (hides canvas while open; hidden when Rain Lock active) -->
       <div class="step-list" if="{{stepListVisible}}">
         <div class="step-item" for="{{steps}}" tid="id">
           <text class="step-txt">{{$item.text}}</text>
         </div>
       </div>
 
-      <!-- 3 Bottom Control Buttons (full-width inside 408px at all 4 rotations; hidden when Rain Lock active) -->
+      <!-- 3 Bottom Control Buttons (inside 408*480 safe area at all 4 rotations; hidden in Rain Lock) -->
       <div class="bottom-bar" if="{{showBottomBar}}">
         <input class="ctl-btn" type="button" value="Kiểu" onclick="onCycleStyle" />
         <input class="ctl-btn" type="button" value="Lộ trình" onclick="onToggleStepList" />

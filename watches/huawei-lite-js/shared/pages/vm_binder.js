@@ -40,13 +40,18 @@ function buildInitialData(archetype, screenW, screenH, cornerRadiusPx, nowMs) {
     watchStyle: 'MAP_VISUAL',
     styleLabel: uiMod.STYLE_LABELS.MAP_VISUAL,
     rotationDeg: 0,
-    rotClass: 'rot-0',
     isLandscape: false,
+    showSpeedBefore: false,
+    showSpeedAfter: true,
     navLayoutClass: 'nav-port',
     mapColClass: 'col-full',
     hudColClass: 'col-full',
     arrowClass: 'arrow-md',
     speedBoxClass: 'speed-row',
+    speedValClass: 'speed-val',
+    limitBadgeClass: 'limit-badge',
+    limitTxtClass: 'limit-txt',
+    etaValClass: 'eta-val',
     powerMode: 'AUTO_ECO',
     powerLabel: uiMod.POWER_LABELS.AUTO_ECO,
     bgColor: layout.bgColor,
@@ -54,6 +59,9 @@ function buildInitialData(archetype, screenW, screenH, cornerRadiusPx, nowMs) {
     stageH: phys.stageH,
     padX: phys.padX,
     padY: phys.padY,
+    topRowW: phys.topRowW,
+    midRowW: phys.midRowW,
+    bottomBarW: phys.bottomBarW,
     canvasW: phys.canvasW,
     canvasH: phys.canvasH,
     clockPx: uiMod.clampClockPx(layout.clockPx),
@@ -96,26 +104,40 @@ function buildInitialData(archetype, screenW, screenH, cornerRadiusPx, nowMs) {
 function applyViewModel(ctx, vm, screenW, screenH, tracker) {
   var mInfo = uiMod.getManeuverInfo(vm.maneuverId, vm.roundaboutExit);
   var nextInfo = vm.nextManeuverId > 0 ? uiMod.getManeuverInfo(vm.nextManeuverId, 0) : null;
-  var nextTxt = nextInfo ? 'Tiếp: ' + nextInfo.glyph + ' ' + nextInfo.label : '';
+  var rotGlyph = uiMod.rotateManeuverGlyph(mInfo.glyph, vm.rotationDeg);
+  var nextTxt = nextInfo
+    ? 'Tiếp: ' + uiMod.rotateManeuverGlyph(nextInfo.glyph, vm.rotationDeg) + ' ' + nextInfo.label
+    : '';
   var zoneTxt = uiMod.buildZoneBadge(vm.camType, vm.camDistM, vm.zoneFlags);
   var showCanvas = vm.phase !== 'IDLE' &&
+    !vm.stepListVisible &&
     vm.watchStyle !== 'ARROW_MINIMAL' &&
     !(vm.watchStyle === 'MAP_VISUAL' && vm.autoEcoPill);
   var phys = uiMod.computePhysicalStage(ctx.archetype, screenW, screenH, vm.layout, vm.callAlert.bannerHeightPct);
   var land = Boolean(vm.layout.isLandscape);
+  var speedBefore = vm.rotationDeg === 180 || vm.rotationDeg === 270;
+  var isRadar = vm.watchStyle === 'RADAR_SPLIT_SPORT';
+  var speedBoxClass = land
+    ? (isRadar ? 'radar-box-land' : 'speed-col-land')
+    : (isRadar ? 'radar-box' : 'speed-row');
 
   setIfChanged(ctx, 'phase', vm.phase);
   syncSplashFlags(ctx);
   setIfChanged(ctx, 'watchStyle', vm.watchStyle);
   setIfChanged(ctx, 'styleLabel', uiMod.STYLE_LABELS[vm.watchStyle] || vm.watchStyle);
   setIfChanged(ctx, 'rotationDeg', vm.rotationDeg);
-  setIfChanged(ctx, 'rotClass', 'rot-' + String(vm.rotationDeg));
   setIfChanged(ctx, 'isLandscape', land);
+  setIfChanged(ctx, 'showSpeedBefore', speedBefore);
+  setIfChanged(ctx, 'showSpeedAfter', !speedBefore);
   setIfChanged(ctx, 'navLayoutClass', land ? 'nav-land' : 'nav-port');
   setIfChanged(ctx, 'mapColClass', land ? 'col-map-land' : 'col-full');
   setIfChanged(ctx, 'hudColClass', land ? 'col-hud-land' : 'col-full');
   setIfChanged(ctx, 'arrowClass', vm.watchStyle === 'ARROW_MINIMAL' ? 'arrow-lg' : 'arrow-md');
-  setIfChanged(ctx, 'speedBoxClass', vm.watchStyle === 'RADAR_SPLIT_SPORT' ? 'radar-box' : 'speed-row');
+  setIfChanged(ctx, 'speedBoxClass', speedBoxClass);
+  setIfChanged(ctx, 'speedValClass', land ? 'speed-val-land' : 'speed-val');
+  setIfChanged(ctx, 'limitBadgeClass', land ? 'limit-badge-land' : 'limit-badge');
+  setIfChanged(ctx, 'limitTxtClass', land ? 'limit-txt-land' : 'limit-txt');
+  setIfChanged(ctx, 'etaValClass', land ? 'eta-val-land' : 'eta-val');
   setIfChanged(ctx, 'powerMode', vm.powerMode);
   setIfChanged(ctx, 'powerLabel', uiMod.POWER_LABELS[vm.powerMode] || vm.powerMode);
   setIfChanged(ctx, 'bgColor', vm.layout.bgColor);
@@ -123,6 +145,9 @@ function applyViewModel(ctx, vm, screenW, screenH, tracker) {
   setIfChanged(ctx, 'stageH', phys.stageH);
   setIfChanged(ctx, 'padX', phys.padX);
   setIfChanged(ctx, 'padY', phys.padY);
+  setIfChanged(ctx, 'topRowW', phys.topRowW);
+  setIfChanged(ctx, 'midRowW', phys.midRowW);
+  setIfChanged(ctx, 'bottomBarW', phys.bottomBarW);
   setIfChanged(ctx, 'canvasW', phys.canvasW);
   setIfChanged(ctx, 'canvasH', phys.canvasH);
   setIfChanged(ctx, 'clockPx', uiMod.clampClockPx(vm.layout.clockPx));
@@ -131,7 +156,7 @@ function applyViewModel(ctx, vm, screenW, screenH, tracker) {
   setIfChanged(ctx, 'lunarLine', vm.lunarLine);
   setIfChanged(ctx, 'distanceText', vm.distanceText);
   setIfChanged(ctx, 'streetText', vm.streetText || (vm.phase === 'IDLE' ? 'Chờ lộ trình từ điện thoại' : ''));
-  setIfChanged(ctx, 'maneuverGlyph', mInfo.glyph);
+  setIfChanged(ctx, 'maneuverGlyph', rotGlyph);
   setIfChanged(ctx, 'maneuverLabel', mInfo.label);
   setIfChanged(ctx, 'nextManeuverText', nextTxt);
   setIfChanged(ctx, 'showLaneNext', Boolean(vm.watchStyle === 'LANE_HUD_3D' && nextTxt.length > 0));
