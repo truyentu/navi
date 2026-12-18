@@ -5,6 +5,8 @@ members = [
     "nav-engine",
     "gnss-fusion",
     "speedcam-engine",
+    "map-packer",
+    "ble-v2-cleanroom",
 ]
 
 [workspace.package]
@@ -14,8 +16,16 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+aes = "0.8"
+ccm = "0.5"
+ctr = "0.9"
+hkdf = "0.12"
+hmac = "0.12"
+miniz_oxide = "0.8"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+sha2 = "0.10"
+subtle = "2.6"
 thiserror = "2.0"
 
 [workspace.lints.rust]
