@@ -14,7 +14,9 @@ let package = Package(
             sources: [
                 "BleV2Types.swift",
                 "CoreBluetoothCentralClient.swift",
+                "CoreBluetoothPeripheralDelegate.swift",
                 "BleV2Transport.swift",
+                "BleV2TransportTx.swift",
                 "MiFitnessSqlitePicker.swift",
                 "RpkOfflineInstaller.swift"
             ],

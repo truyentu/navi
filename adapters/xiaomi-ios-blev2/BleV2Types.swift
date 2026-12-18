@@ -1,4 +1,43 @@
+import CoreBluetooth
 import Foundation
+
+public enum BleV2Constants {
+    public static let serviceUUID = CBUUID(string: "FE95")
+    public static let txWriteCharacteristicUUID = CBUUID(string: "005E")
+    public static let rxNotifyCharacteristicUUID = CBUUID(string: "005F")
+    public static let restorationIdentifier = "vn.navi.xiaomi.blev2.central"
+    public static let defaultChunkBytes = 244
+    public static let defaultLeastPrivilegeCapability: UInt32 = 0x0000_0003
+    public static let linkLossTimeoutMs: UInt64 = 10_000
+    public static let maxPendingChunks = 64
+}
+
+public protocol BleCentralClientProtocol: AnyObject {
+    var isBluetoothPoweredOn: Bool { get }
+    var restorationIdentifier: String { get }
+    var connectedPeripheralId: UUID? { get }
+    var maxWriteValueLength: Int { get }
+    var canWriteWithoutResponse: Bool { get }
+    var isConnectionAsync: Bool { get }
+
+    var onDidDiscoverPeripheral: ((UUID, String?, Int) -> Void)? { get set }
+    var onDidBecomeReady: ((UUID) -> Void)? { get set }
+    var onDidReceiveNotify005F: ((Data) -> Void)? { get set }
+    var onDidCompleteWrite005E: ((Int, Error?) -> Void)? { get set }
+    var onReadyToWrite005E: (() -> Void)? { get set }
+    var onDidRestorePeripherals: (([UUID]) -> Void)? { get set }
+    var onDidDisconnect: ((UUID, Error?) -> Void)? { get set }
+
+    func startScanningForFE95()
+    func connect(peripheralId: UUID) throws
+    func writeChunkTo005E(_ chunk: Data) throws
+    func cancelPeripheralConnection(peripheralId: UUID)
+}
+
+public extension BleCentralClientProtocol {
+    var canWriteWithoutResponse: Bool { true }
+    var isConnectionAsync: Bool { false }
+}
 
 public struct BleV2Step2Outcome: Equatable, Sendable {
     public let matched: Bool
