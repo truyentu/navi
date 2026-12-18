@@ -104,6 +104,11 @@ final class OnboardingAndErrorTests: XCTestCase {
         let search429 = catalog.resolve(httpStatus: 429, apiErrorCode: nil, isSearch: true)
         XCTAssertEqual(search429.code, NaviErrorCode.searchRateLimited.rawValue)
         XCTAssertTrue(search429.fallbackOffline)
+
+        let wrappedResult: Result<String, LocalizedNaviError> = .failure(search429)
+        if case .failure(let err) = wrappedResult {
+            XCTAssertEqual(catalog.resolve(error: err), search429)
+        }
     }
 
     @MainActor

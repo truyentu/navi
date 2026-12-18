@@ -54,7 +54,7 @@ public enum NaviErrorCode: String, CaseIterable, Codable, Equatable, Sendable {
     case gnssSignalWeak = "GNSS_SIGNAL_WEAK"
 }
 
-public struct LocalizedNaviError: Equatable, Identifiable, Codable, Sendable {
+public struct LocalizedNaviError: Error, Equatable, Identifiable, Codable, Sendable {
     public var id: String { code }
     public let code: String
     public let category: NaviErrorCategory
@@ -185,6 +185,7 @@ public struct NaviErrorCatalog: Sendable {
     }
 
     public func resolve(error: Error, isSearch: Bool = false) -> LocalizedNaviError {
+        if let localized = error as? LocalizedNaviError { return localized }
         if let apiErr = error as? NaviApiError { return apiErr.localized }
         if let coreErr = error as? NaviError { return resolve(coreError: coreErr) }
         if let urlErr = error as? URLError {
