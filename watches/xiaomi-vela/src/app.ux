@@ -1,0 +1,9 @@
+<script>
+// Minimal Xiaomi Vela QuickApp entry — zero image/disk work at startup (< 50 ms Safe-Boot).
+export default {
+  onCreate() {
+    this.bootStartedAt = Date.now()
+  },
+  onDestroy() {}
+}
+</script>

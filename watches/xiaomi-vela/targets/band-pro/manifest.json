@@ -1,0 +1,50 @@
+{
+  "package": "vn.navi.watch.bandpro",
+  "name": "Navi2 Band Pro",
+  "versionName": "1.0.0",
+  "versionCode": 10000,
+  "minPlatformVersion": 1000,
+  "icon": "/common/logo.png",
+  "deviceTypeList": [
+    "watch"
+  ],
+  "permissions": [
+    {
+      "name": "hapjs.permission.DEVICE_INFO"
+    }
+  ],
+  "features": [
+    {
+      "name": "system.device"
+    },
+    {
+      "name": "system.interconnect"
+    },
+    {
+      "name": "system.vibrator"
+    },
+    {
+      "name": "system.brightness"
+    },
+    {
+      "name": "system.file"
+    }
+  ],
+  "config": {
+    "logLevel": "log",
+    "designWidth": 336
+  },
+  "router": {
+    "entry": "pages/index",
+    "pages": {
+      "pages/index": {
+        "component": "index"
+      }
+    }
+  },
+  "display": {
+    "fullScreen": true,
+    "titleBar": false,
+    "menu": false
+  }
+}

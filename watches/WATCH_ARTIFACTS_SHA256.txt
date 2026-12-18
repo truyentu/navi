@@ -1,0 +1,4 @@
+# Watch build artifacts SHA-256 manifest (AG-5 / lane/watches-v1)
+# Wave 1 M1-W1 (Xiaomi Vela --enable-jsc): capsule.rpk (Band 9, 192) & band-pro.rpk (Band 9 Pro, 336)
+586bbf6f87979084ececc349e1188d54ee911148cd8d9178bacd0639a29486aa  watches/xiaomi-vela/dist/capsule.rpk
+a1fcd2fc86f1ca764e68497e040fc557ee6e41f30f9fc746b83f47587798cb5e  watches/xiaomi-vela/dist/band-pro.rpk

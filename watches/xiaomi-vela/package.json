@@ -1,0 +1,21 @@
+{
+  "name": "navi2-xiaomi-vela",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Navi2 Xiaomi Vela single-codebase QuickApp (Smart Band 9 capsule.rpk & Band 9 Pro band-pro.rpk)",
+  "scripts": {
+    "sync-tokens": "node scripts/sync-tokens.mjs",
+    "test": "node --test tests/*.test.js",
+    "build:capsule": "cross-env TARGET=CAPSULE node scripts/build-target.mjs --enable-jsc",
+    "build:band-pro": "cross-env TARGET=BANDPRO node scripts/build-target.mjs --enable-jsc",
+    "build:all": "npm run build:capsule && npm run build:band-pro"
+  },
+  "devDependencies": {
+    "@aiot-toolkit/jsc": "^1.0.10",
+    "aiot-toolkit": "^2.0.5",
+    "conditional-compilation-webpack-plugin": "^1.0.0",
+    "cross-env": "^10.1.0",
+    "qs": "^6.13.0"
+  }
+}

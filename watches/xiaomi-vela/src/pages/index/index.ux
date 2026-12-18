@@ -1,0 +1,203 @@
+<template>
+  <div class="root" style="background-color: {{bgColor}};">
+    <div class="stage rot-{{rotationDeg}}" style="width: {{stageW}}px; height: {{stageH}}px; padding: {{padY}}px {{padX}}px; background-color: {{bgColor}};">
+    <!-- Idle Mode: Clock + 1-line Offline Vietnamese Lunar Calendar -->
+    <div class="idle-box" if="{{phase === 'IDLE'}}">
+      <text class="idle-clock">{{clockText}}</text>
+      <text class="idle-lunar">{{lunarLine}}</text>
+      <text class="idle-hint">{{streetText}}</text>
+      <!-- if true: process.env.TARGET === 'CAPSULE' -->
+      <text class="target-tag">Band 9 · 192</text>
+      <!-- endif -->
+      <!-- if true: process.env.TARGET === 'BANDPRO' -->
+      <text class="target-tag">Band 9 Pro · 336</text>
+      <!-- endif -->
+    </div>
+
+    <!-- Active Navigation & Arrived Mode -->
+    <div class="{{isLandscape ? 'nav-land' : 'nav-port'}}" if="{{phase !== 'IDLE'}}">
+      <div class="{{isLandscape ? 'col-main' : 'col-full'}}">
+        <div class="top-row">
+          <text class="clock-sm">{{clockText}}</text>
+          <text class="pwr-pill" @click="onCyclePowerMode">{{powerLabel}}</text>
+          <text class="eco-pill" if="{{autoEcoPill}}">ECO</text>
+          <text class="link-warn" if="{{linkState !== 'OK' && linkState !== 'IDLE'}}">{{linkState}}</text>
+          <text class="rain-pill" @click="onToggleRainLock">{{rainLock ? 'MƯA' : 'KHÓA'}}</text>
+        </div>
+
+        <!-- Style 1: MAP_VISUAL partial viewport double-buffered m0/m1 ONLY when ready -->
+        <div class="map-box" if="{{watchStyle === 'MAP_VISUAL' && mapImageReady}}">
+          <!-- if true: process.env.TARGET === 'CAPSULE' -->
+          <image class="map-img-cap" style="width: {{mapW}}px; height: {{mapH}}px;" src="{{mapImageUri}}" @error="onMapImgError"></image>
+          <!-- endif -->
+          <!-- if true: process.env.TARGET === 'BANDPRO' -->
+          <image class="map-img-pro" style="width: {{mapW}}px; height: {{mapH}}px;" src="{{mapImageUri}}" @error="onMapImgError"></image>
+          <!-- endif -->
+        </div>
+
+        <!-- Style 2/3/4 & Fallback Turn Display -->
+        <div class="hud-box">
+          <text class="style-chip" style="color: {{accentColor}};">{{styleLabel}}</text>
+          <div class="turn-row">
+            <text class="{{watchStyle === 'ARROW_MINIMAL' ? 'arrow-lg' : 'arrow-md'}}" style="color: {{accentColor}};">{{maneuverGlyph}}</text>
+            <text class="dist-val" style="color: {{accentColor}};">{{distanceText}}</text>
+          </div>
+          <text class="maneuver-lbl">{{maneuverLabel}}</text>
+          <text class="lane-next" if="{{watchStyle === 'LANE_HUD_3D' && nextManeuverText}}">{{nextManeuverText}}</text>
+          <text class="street-val">{{streetText}}</text>
+          <text class="zone-val" if="{{zoneBadge}}">{{zoneBadge}}</text>
+        </div>
+      </div>
+
+      <div class="{{isLandscape ? 'col-side' : 'col-full'}}">
+        <!-- Speed, Verified/Reference Limit Circle & ETA (emphasized in RADAR_SPLIT_SPORT) -->
+        <div class="{{watchStyle === 'RADAR_SPLIT_SPORT' ? 'radar-box' : 'speed-row'}}">
+          <text class="speed-val">{{speedKph}} km/h</text>
+          <div class="limit-badge" if="{{speedLimitKph > 0}}" style="border-color: {{speedLimitBorder}};">
+            <text class="limit-txt">{{speedLimitKph}}</text>
+          </div>
+          <text class="eta-val">{{etaText}} · {{remKmText}}</text>
+        </div>
+
+        <!-- Step List Drawer (hidden when Rain Lock active) -->
+        <div class="step-list" if="{{stepListVisible}}">
+          <div class="step-item" for="{{steps}}">
+            <text class="step-txt">{{$item.distM}}m · {{$item.street}}</text>
+          </div>
+        </div>
+
+        <!-- 3 Bottom Control Buttons (hidden when Rain Lock active) -->
+        <div class="bottom-bar" if="{{showBottomBar}}">
+          <input class="ctl-btn" type="button" value="Kiểu" @click="onCycleStyle" />
+          <input class="ctl-btn" type="button" value="Lộ trình" @click="onToggleStepList" />
+          <input class="ctl-btn" type="button" value="Xoay {{rotationDeg}}°" @click="onRotateScreen" />
+        </div>
+      </div>
+    </div>
+
+    <!-- P0 CallAlert Overlay Banner (35-40% height, last in DOM so it paints on top) -->
+    <div class="call-banner" if="{{callVisible}}" style="height: {{callBannerPct}}%;">
+      <text class="call-app">{{callAppName}}</text>
+      <text class="call-caller">{{callCaller}}</text>
+      <input class="call-mute" type="button" value="Tắt chuông" @click="onMuteCall" />
+    </div>
+    </div>
+  </div>
+</template>
+
+<script>
+import interconnect from '@system.interconnect'
+import vibrator from '@system.vibrator'
+import brightness from '@system.brightness'
+import file from '@system.file'
+import navPage from '../../../shared/views/nav_page.js'
+
+var ACTIVE_TARGET = 'CAPSULE'
+// if true: process.env.TARGET === 'BANDPRO'
+ACTIVE_TARGET = 'BANDPRO'
+// endif
+
+export default navPage.createPageDefinition({
+  target: ACTIVE_TARGET,
+  platform: {
+    interconnect: interconnect,
+    vibrator: vibrator,
+    brightness: brightness,
+    file: file
+  }
+})
+</script>
+
+<style>
+.root {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  background-color: #000000;
+}
+.stage { flex-direction: column; justify-content: space-between; align-items: center; }
+.rot-0 { transform: rotate(0deg); }
+.rot-90 { transform: rotate(90deg); }
+.rot-180 { transform: rotate(180deg); }
+.rot-270 { transform: rotate(270deg); }
+.idle-box {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+.idle-clock { font-size: 36px; color: #ffffff; font-weight: bold; }
+.idle-lunar { font-size: 20px; color: #00e5ff; margin-top: 8px; lines: 1; }
+.idle-hint { font-size: 16px; color: #94a3b8; margin-top: 12px; text-align: center; }
+.target-tag { font-size: 14px; color: #64748b; margin-top: 10px; }
+.nav-port {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+}
+.nav-land {
+  width: 100%;
+  height: 100%;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+.col-full { width: 100%; flex-direction: column; align-items: center; }
+.col-main { width: 64%; flex-direction: column; align-items: center; }
+.col-side { width: 34%; flex-direction: column; align-items: center; justify-content: space-between; }
+.top-row { width: 100%; flex-direction: row; justify-content: space-between; align-items: center; }
+.clock-sm { font-size: 24px; color: #ffffff; }
+.pwr-pill { font-size: 13px; color: #00e5ff; border-width: 1px; border-color: #00e5ff; border-radius: 8px; padding: 2px 5px; }
+.eco-pill { font-size: 13px; color: #00e676; border-width: 1px; border-color: #00e676; border-radius: 8px; padding: 2px 5px; }
+.link-warn { font-size: 13px; color: #ff1744; }
+.rain-pill { font-size: 13px; color: #94a3b8; }
+.map-box { align-items: center; justify-content: center; }
+/* if true: process.env.TARGET === 'CAPSULE' */
+.map-img-cap { width: 176px; height: 200px; }
+/* endif */
+/* if true: process.env.TARGET === 'BANDPRO' */
+.map-img-pro { width: 200px; height: 200px; }
+/* endif */
+.hud-box { width: 100%; flex-direction: column; align-items: center; }
+.style-chip { font-size: 13px; }
+.turn-row { flex-direction: row; align-items: center; justify-content: center; }
+.arrow-lg { font-size: 52px; font-weight: bold; margin-right: 6px; }
+.arrow-md { font-size: 36px; font-weight: bold; margin-right: 6px; }
+.dist-val { font-size: 44px; font-weight: bold; }
+.maneuver-lbl { font-size: 16px; color: #e2e8f0; lines: 1; }
+.lane-next { font-size: 15px; color: #00e5ff; margin-top: 2px; lines: 1; }
+.street-val { font-size: 20px; line-height: 25px; color: #ffffff; text-align: center; lines: 2; }
+.zone-val { font-size: 15px; color: #ffb300; margin-top: 4px; lines: 1; }
+.speed-row { width: 100%; flex-direction: row; justify-content: space-around; align-items: center; }
+.radar-box { width: 100%; flex-direction: column; align-items: center; background-color: #0a111d; padding: 6px; border-radius: 10px; }
+.speed-val { font-size: 24px; color: #ffffff; font-weight: bold; }
+.limit-badge { width: 38px; height: 38px; border-radius: 19px; border-width: 3px; justify-content: center; align-items: center; }
+.limit-txt { font-size: 18px; color: #ffffff; }
+.eta-val { font-size: 15px; color: #94a3b8; }
+.step-list { width: 100%; flex-direction: column; background-color: #0a111d; padding: 6px; border-radius: 8px; }
+.step-item { padding: 2px 4px; }
+.step-txt { font-size: 14px; color: #e2e8f0; lines: 1; }
+.bottom-bar { width: 100%; flex-direction: row; justify-content: space-between; align-items: center; }
+.ctl-btn { height: 36px; font-size: 13px; color: #ffffff; background-color: #1e293b; border-radius: 12px; padding: 0 6px; }
+.call-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  background-color: #0a111d;
+  border-bottom-width: 3px;
+  border-bottom-color: #00e676;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 8px;
+}
+.call-app { font-size: 16px; color: #00e676; }
+.call-caller { font-size: 20px; color: #ffffff; lines: 1; margin-top: 4px; }
+.call-mute { margin-top: 8px; height: 36px; font-size: 15px; color: #ffffff; background-color: #ff1744; border-radius: 14px; padding: 0 12px; }
+</style>
