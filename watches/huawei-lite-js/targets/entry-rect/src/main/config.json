@@ -1,0 +1,65 @@
+{
+  "app": {
+    "bundleName": "vn.navi.watch.lite",
+    "vendor": "navi2",
+    "version": {
+      "code": 1000000,
+      "name": "1.0.0"
+    },
+    "apiVersion": {
+      "compatible": 6,
+      "target": 6,
+      "releaseType": "Release"
+    }
+  },
+  "deviceConfig": {
+    "liteWearable": {}
+  },
+  "module": {
+    "package": "vn.navi.watch.lite.rect",
+    "name": ".NaviLiteRectApp",
+    "deviceType": [
+      "liteWearable"
+    ],
+    "distro": {
+      "deliveryWithInstall": true,
+      "moduleName": "entry-rect",
+      "moduleType": "entry"
+    },
+    "distroFilter": {
+      "screenShape": {
+        "policy": "include",
+        "value": [
+          "rect"
+        ]
+      },
+      "screenWindow": {
+        "policy": "include",
+        "value": [
+          "408*480"
+        ]
+      }
+    },
+    "abilities": [
+      {
+        "name": "default",
+        "type": "page",
+        "visible": true,
+        "icon": "$media:icon",
+        "label": "Navi2"
+      }
+    ],
+    "js": [
+      {
+        "pages": [
+          "pages/index/index"
+        ],
+        "name": "default",
+        "window": {
+          "designWidth": 408,
+          "autoDesignWidth": false
+        }
+      }
+    ]
+  }
+}

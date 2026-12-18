@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// Fail-closed ES5.1 & Huawei Lite Wearable M13 safety verifier.
+// Checks EVERY .js file under watches/huawei-lite-js/ with `acorn --ecma5`, < 48 KB, <= 300L,
+// .hml/.css <= 280L & 0 negative CSS margins, config/build-profile API 6 & 0 forbidden tokens.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const LITE_ROOT = path.resolve(HERE, '..');
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.hvigor']);
+
+const MAX_JS_BYTES = 49152;
+const MAX_JS_LINES = 300;
+const MAX_UI_LINES = 280;
+
+const COMMENT_OR_STR_RE = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g;
+const SEND_FILE_RE = /\bsendFile\s*\(/;
+const ON_INIT_RE = /\bonInit\s*(?::\s*function\s*)?\([^)]*\)\s*\{([^}]{0,1200})\}/g;
+const PING_RE = /P2pClient\.ping\s*\(/;
+const INTERVAL_RE = /\bsetInterval\s*\([^,]+,\s*(\d+)\s*\)/g;
+const NEG_MARGIN_RE = /margin(?:-[a-z]+)?\s*:\s*[^;{}]*?(?<=[\s:])-\d*\.?\d/i;
+const ES6_STDLIB_RE = /\b(?:Object\.assign|Array\.from|Number\.isNaN|Number\.isFinite|new\s+Map|new\s+Set|Symbol\s*\(|Promise\b)|\.(?:includes|find|findIndex|padStart|padEnd|startsWith|endsWith)\s*\(/;
+const CROSS_VENDOR_RE = new RegExp(
+  'huawei-next-' + 'arkts|@(?:k' + 'it|oh' + 'os)\\.wear' + 'engine|' +
+  'xiao' + 'mi-|amaz' + 'fit-|gar' + 'min-|wear' + 'os-',
+  'i'
+);
+
+function findAcornBin() {
+  const candidates = [
+    path.join(LITE_ROOT, 'node_modules', 'acorn', 'bin', 'acorn'),
+    path.resolve(LITE_ROOT, '..', 'huawei-shared-core', 'node_modules', 'acorn', 'bin', 'acorn'),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  throw new Error('Missing acorn CLI binary (expected in node_modules or huawei-shared-core)');
+}
+
+function stripJsCommentsAndStrings(src) {
+  return src.replace(COMMENT_OR_STR_RE, (tok) => (tok[0] === '\'' || tok[0] === '"' ? '\'\'' : ' '));
+}
+
+function walkFiles(dir, baseDir) {
+  const out = [];
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (SKIP_DIRS.has(ent.name)) continue;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) out.push(...walkFiles(full, baseDir));
+    else out.push({ rel: path.relative(baseDir, full).replace(/\\/g, '/'), full });
+  }
+  return out.sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
+function checkJsContent(rel, text, acornBin, fullPath) {
+  const errs = [];
+  const code = stripJsCommentsAndStrings(text);
+  if (SEND_FILE_RE.test(code)) errs.push(`${rel}: forbidden sendFile()`);
+  ON_INIT_RE.lastIndex = 0;
+  let m;
+  while ((m = ON_INIT_RE.exec(code)) !== null) {
+    if (PING_RE.test(m[1])) errs.push(`${rel}: synchronous P2pClient.ping() inside onInit`);
+  }
+  INTERVAL_RE.lastIndex = 0;
+  while ((m = INTERVAL_RE.exec(code)) !== null) {
+    if (Number(m[1]) < 200) errs.push(`${rel}: setInterval < 200ms (${m[1]}ms)`);
+  }
+  if (!rel.startsWith('tests/') && ES6_STDLIB_RE.test(code)) {
+    errs.push(`${rel}: ES6 runtime stdlib API forbidden on JerryScript ES5.1`);
+  }
+  if (CROSS_VENDOR_RE.test(text)) errs.push(`${rel}: cross-vendor or ArkTS token detected`);
+
+  const args = fullPath ? [acornBin, '--ecma5', '--silent', fullPath] : [acornBin, '--ecma5', '--silent'];
+  const res = spawnSync(process.execPath, args, {
+    input: fullPath ? undefined : text,
+    encoding: 'utf8',
+    stdio: 'pipe',
+  });
+  if (res.status !== 0) errs.push(`${rel}: acorn --ecma5 syntax error: ${(res.stderr || '').trim()}`);
+  return errs;
+}
+
+function checkConfigContent(rel, text) {
+  const errs = [];
+  const name = path.basename(rel).toLowerCase();
+  if (text.includes('480' + '*408')) errs.push(`${rel}: forbidden swapped screenWindow`);
+  if (text.includes('compile' + 'SdkVersion') || text.includes('6010' + '1024')) {
+    errs.push(`${rel}: forbidden DevEco 6.x apiVersion token`);
+  }
+  if (name === 'config.json') {
+    let data;
+    try { data = JSON.parse(text); } catch { return [...errs, `${rel}: invalid JSON`]; }
+    const api = data?.app?.apiVersion || data?.apiVersion || {};
+    for (const k of ['compatible', 'target']) {
+      if (typeof api[k] === 'number' && api[k] > 6) errs.push(`${rel}: apiVersion.${k}=${api[k]} > 6`);
+    }
+  }
+  return errs;
+}
+
+function checkUiContent(rel, text) {
+  const errs = [];
+  const lines = text.split(/\r?\n/).length;
+  if (lines > MAX_UI_LINES) errs.push(`${rel}: ${lines} lines > ${MAX_UI_LINES}`);
+  if (NEG_MARGIN_RE.test(text)) errs.push(`${rel}: negative CSS margin unsupported on Huawei Lite`);
+  return errs;
+}
+
+function runSelfTestNegatives(acornBin) {
+  const cases = [
+    { name: 'es6_const_arrow', errs: checkJsContent('shared/bad.js', 'const f = () => 1;\n', acornBin, null) },
+    { name: 'send_file', errs: checkJsContent('shared/bad.js', 'P2pClient.sendFile("a");\n', acornBin, null) },
+    { name: 'ping_in_oninit', errs: checkJsContent('shared/bad.js', 'var x = { onInit: function () { P2pClient.ping(); } };\n', acornBin, null) },
+    { name: 'interval_100ms', errs: checkJsContent('shared/bad.js', 'setInterval(tick, 100);\n', acornBin, null) },
+    { name: 'swapped_window', errs: checkConfigContent('targets/entry-rect/src/main/config.json', '{"screenWindow":["' + '480*408' + '"]}') },
+    { name: 'deveco6_token', errs: checkConfigContent('build-profile.json5', '{"' + 'compile' + 'SdkVersion":"6.0.0"}') },
+    { name: 'neg_margin_css', errs: checkUiContent('targets/entry-rect/index.css', '.a { margin-top: -6px; }\n') },
+    { name: 'cross_vendor', errs: checkJsContent('shared/bad.js', '// @' + 'kit.wear' + 'engine\nvar a = 1;\n', acornBin, null) },
+  ];
+  const missed = cases.filter((c) => c.errs.length === 0).map((c) => c.name);
+  if (missed.length > 0) throw new Error(`Negative self-test failed to reject: ${missed.join(', ')}`);
+  console.log(JSON.stringify({ ok: true, rejectedCount: cases.length, cases: cases.map((c) => c.name) }));
+}
+
+function main(argv) {
+  const acornBin = findAcornBin();
+  if (argv.includes('--self-test-negatives')) {
+    runSelfTestNegatives(acornBin);
+    return;
+  }
+  const files = walkFiles(LITE_ROOT, LITE_ROOT);
+  const errors = [];
+  const jsFiles = [];
+  for (const { rel, full } of files) {
+    const ext = path.extname(rel).toLowerCase();
+    const base = path.basename(rel).toLowerCase();
+    if (ext === '.ets' || ext === '.mc') {
+      errors.push(`${rel}: forbidden M14 file inside M13`);
+      continue;
+    }
+    const text = fs.readFileSync(full, 'utf8');
+    if (ext === '.js') {
+      const bytes = fs.statSync(full).size;
+      const lines = text.split(/\r?\n/).length;
+      if (bytes >= MAX_JS_BYTES) errors.push(`${rel}: ${bytes} bytes >= ${MAX_JS_BYTES}`);
+      if (lines > MAX_JS_LINES) errors.push(`${rel}: ${lines} lines > ${MAX_JS_LINES}`);
+      errors.push(...checkJsContent(rel, text, acornBin, full));
+      jsFiles.push({ file: rel, bytes, lines, ecma5: 'PASS' });
+    } else if (ext === '.hml' || ext === '.css') {
+      errors.push(...checkUiContent(rel, text));
+    } else if (base === 'config.json' || base === 'build-profile.json5' || base === 'app.json5') {
+      errors.push(...checkConfigContent(rel, text));
+    }
+  }
+  if (errors.length > 0) {
+    console.error(JSON.stringify({ ok: false, errors }, null, 2));
+    process.exit(1);
+  }
+  console.log(JSON.stringify({ ok: true, jsCount: jsFiles.length, jsFiles }, null, 2));
+}
+
+main(process.argv.slice(2));

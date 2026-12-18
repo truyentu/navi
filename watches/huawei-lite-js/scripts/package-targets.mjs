@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+// Deterministic DevEco Studio 3.1 FA Model bundle packager for Huawei Lite Wearable (M13).
+// Runs verify-es5.mjs first, validates entry-rect (408*480) & entry-round (466*466) manifests,
+// packages self-contained ES5.1 sources + filtered tokens/SVGs (0 .ets/.mc) directly in-memory
+// into reproducible unsigned bundle zips in watches/huawei-lite-js/dist/ with SHA-256 digests.
+// Note: Final signed .hap/.app compilation requires DevEco Studio 3.1 IDE + Huawei Enterprise cert (Wave 2 PoC-H2).
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const LITE_ROOT = path.resolve(HERE, '..');
+const REPO_ROOT = path.resolve(LITE_ROOT, '..', '..');
+const VERIFY_SCRIPT = path.join(HERE, 'verify-es5.mjs');
+const DIST_DIR = path.join(LITE_ROOT, 'dist');
+
+const TARGETS = [
+  { name: 'entry-rect', outZip: 'entry-rect-408x480-unsigned-bundle.zip', expectedWin: '408*480', expectedWidth: 408 },
+  { name: 'entry-round', outZip: 'entry-round-466x466-unsigned-bundle.zip', expectedWin: '466*466', expectedWidth: 466 },
+];
+
+const REPO_PAGE_IMPORT = "'../../../../../../../../shared/pages/nav_page.js'";
+const STAGED_PAGE_IMPORT = "'../../shared/pages/nav_page.js'";
+
+function validateTargetConfig(target) {
+  const cfgPath = path.join(LITE_ROOT, 'targets', target.name, 'src', 'main', 'config.json');
+  const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+  if (cfg.app?.apiVersion?.compatible !== 6 || cfg.app?.apiVersion?.target !== 6) {
+    throw new Error(`${target.name}: apiVersion must be compatible=6, target=6`);
+  }
+  const win = cfg.module?.distroFilter?.screenWindow?.value || [];
+  if (win.length !== 1 || win[0] !== target.expectedWin) {
+    throw new Error(`${target.name}: expected screenWindow [${target.expectedWin}], got ${JSON.stringify(win)}`);
+  }
+  if (cfg.module?.js?.[0]?.window?.designWidth !== target.expectedWidth) {
+    throw new Error(`${target.name}: designWidth mismatch`);
+  }
+}
+
+function buildDeterministicZipDirect(targetDir, sharedDir, buildProfilePath, outZip) {
+  const py = [
+    'import os, sys, zipfile',
+    'target_dir, shared_dir, bp_path, out_zip, old_imp, new_imp = sys.argv[1:7]',
+    'entries = []',
+    'def collect(root_dir, prefix):',
+    '    for root, dirs, files in os.walk(root_dir):',
+    '        dirs.sort()',
+    '        for fn in sorted(files):',
+    '            if fn.endswith((".ets", ".mc")):',
+    '                raise RuntimeError("Forbidden M14 artifact: " + fn)',
+    '            full = os.path.join(root, fn)',
+    '            rel = os.path.relpath(full, root_dir).replace(os.sep, "/")',
+    '            arc = (prefix + "/" + rel) if prefix else rel',
+    '            entries.append((arc, full))',
+    'collect(target_dir, "")',
+    'collect(shared_dir, "src/main/js/default/shared")',
+    'entries.append(("build-profile.json5", bp_path))',
+    'entries.sort(key=lambda x: x[0])',
+    'rewritten = False',
+    'with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:',
+    '    for arc, full in entries:',
+    '        info = zipfile.ZipInfo(arc, date_time=(2026, 12, 18, 0, 0, 0))',
+    '        info.compress_type = zipfile.ZIP_DEFLATED',
+    '        info.external_attr = 0o644 << 16',
+    '        raw = open(full, "rb").read().replace(b"\\r\\n", b"\\n")',
+    '        if arc == "src/main/js/default/pages/index/index.js":',
+    '            txt = raw.decode("utf-8")',
+    '            if old_imp not in txt:',
+    '                raise RuntimeError("Unexpected index.js import path")',
+    '            raw = txt.replace(old_imp, new_imp).encode("utf-8")',
+    '            rewritten = True',
+    '        zf.writestr(info, raw)',
+    'if not rewritten:',
+    '    raise RuntimeError("Missing pages/index/index.js")',
+  ].join('\n');
+  execFileSync('python', [
+    '-c', py, targetDir, sharedDir, buildProfilePath, outZip, REPO_PAGE_IMPORT, STAGED_PAGE_IMPORT,
+  ], { stdio: 'pipe' });
+}
+
+function sha256File(filePath) {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+function main() {
+  execFileSync(process.execPath, [VERIFY_SCRIPT], { cwd: LITE_ROOT, stdio: 'pipe' });
+  fs.mkdirSync(DIST_DIR, { recursive: true });
+  const results = [];
+  const sharedDir = path.join(LITE_ROOT, 'shared');
+  const bpPath = path.join(LITE_ROOT, 'build-profile.json5');
+
+  for (const target of TARGETS) {
+    validateTargetConfig(target);
+    const targetDir = path.join(LITE_ROOT, 'targets', target.name);
+    const outZip = path.join(DIST_DIR, target.outZip);
+    buildDeterministicZipDirect(targetDir, sharedDir, bpPath, outZip);
+    results.push({
+      target: target.name,
+      relPath: path.relative(REPO_ROOT, outZip).replace(/\\/g, '/'),
+      bytes: fs.statSync(outZip).size,
+      sha256: sha256File(outZip),
+    });
+  }
+  console.log(JSON.stringify({ ok: true, bundles: results }, null, 2));
+}
+
+main();

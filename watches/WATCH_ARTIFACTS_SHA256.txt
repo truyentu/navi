@@ -2,3 +2,6 @@
 # Wave 1 M1-W1 (Xiaomi Vela --enable-jsc): capsule.rpk (Band 9, 192) & band-pro.rpk (Band 9 Pro, 336)
 586bbf6f87979084ececc349e1188d54ee911148cd8d9178bacd0639a29486aa  watches/xiaomi-vela/dist/capsule.rpk
 a1fcd2fc86f1ca764e68497e040fc557ee6e41f30f9fc746b83f47587798cb5e  watches/xiaomi-vela/dist/band-pro.rpk
+# Wave 1 M1-W3 (Huawei Lite Wearable DevEco 3.1 API 6 unsigned FA-Model bundles; final signed .hap/.app in Wave 2 PoC-H2 / D-002)
+998a9712e74269051edd7239f6b8737784d1534448c3554a453d2be98fcefff5  watches/huawei-lite-js/dist/entry-rect-408x480-unsigned-bundle.zip
+a603aae81aa031170bdd2f1aa8ef42d5fcc9ebe8fc1bd4ca1d8132830cd22f7b  watches/huawei-lite-js/dist/entry-round-466x466-unsigned-bundle.zip

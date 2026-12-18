@@ -1,0 +1,83 @@
+<stack class="root" style="background-color: {{bgColor}};">
+  <div class="stage {{rotClass}}" style="width: {{stageW}}px; height: {{stageH}}px; padding-left: {{padX}}px; padding-right: {{padX}}px; padding-top: {{padY}}px; padding-bottom: {{padY}}px; background-color: {{bgColor}};">
+    <!-- Non-Blocking Safe-Boot Splash (auto-exits on P2P register or 3s boot_timeout) -->
+    <div class="splash-box" if="{{bootSplashVisible && phase === 'IDLE'}}">
+      <text class="idle-clock" style="font-size: {{clockPx}}px;">{{clockText}}</text>
+      <text class="idle-lunar">{{lunarLine}}</text>
+      <text class="splash-hint">{{bootStatusText}}</text>
+      <text class="target-tag">{{targetLabel}}</text>
+    </div>
+
+    <!-- Idle Mode: Clock + 1-line Offline Vietnamese Lunar Calendar -->
+    <div class="idle-box" if="{{!bootSplashVisible && phase === 'IDLE'}}">
+      <text class="idle-clock">{{clockText}}</text>
+      <text class="idle-lunar">{{lunarLine}}</text>
+      <text class="idle-hint">{{streetText}}</text>
+      <text class="target-tag">{{targetLabel}}</text>
+    </div>
+
+    <!-- Active Navigation & Arrived Mode (Portrait stack / 72:28 Landscape Mount) -->
+    <div class="{{isLandscape ? 'nav-land' : 'nav-port'}}" if="{{phase !== 'IDLE'}}">
+      <div class="{{isLandscape ? 'col-map-land' : 'col-full'}}">
+        <div class="top-row">
+          <text class="clock-sm" style="font-size: {{clockPx}}px;">{{clockText}}</text>
+          <text class="pwr-pill" onclick="onCyclePowerMode">{{powerLabel}}</text>
+          <text class="link-warn" if="{{linkState !== 'OK' && linkState !== 'IDLE'}}">{{linkState}}</text>
+          <text class="rain-pill" onclick="onToggleRainLock">{{rainLock ? 'MƯA' : 'KHÓA'}}</text>
+        </div>
+
+        <div class="eco-row" if="{{autoEcoPill}}">
+          <text class="eco-pill">{{ecoPillText}}</text>
+        </div>
+
+        <!-- Vector <canvas> 1 Hz (< 20 KB RAM): mounted only for MAP_VISUAL (!eco) / LANE_HUD_3D / RADAR -->
+        <div class="canvas-wrap" if="{{showCanvas}}" onclick="onCanvasTap">
+          <canvas ref="navCanvas" class="nav-canvas" style="width: {{canvasW}}px; height: {{canvasH}}px;"></canvas>
+        </div>
+
+        <div class="hud-box">
+          <text class="style-chip" style="color: {{accentColor}};">{{styleLabel}}</text>
+          <div class="turn-row">
+            <text class="{{watchStyle === 'ARROW_MINIMAL' ? 'arrow-lg' : 'arrow-md'}}" style="color: {{accentColor}};">{{maneuverGlyph}}</text>
+            <text class="dist-val" style="color: {{accentColor}};">{{distanceText}}</text>
+          </div>
+          <text class="maneuver-lbl">{{maneuverLabel}}</text>
+          <text class="lane-next" if="{{watchStyle === 'LANE_HUD_3D' && nextManeuverText}}">{{nextManeuverText}}</text>
+          <text class="street-val">{{streetText}}</text>
+          <text class="zone-val" if="{{zoneBadge}}">{{zoneBadge}}</text>
+        </div>
+      </div>
+
+      <div class="{{isLandscape ? 'col-hud-land' : 'col-full'}}">
+        <div class="{{watchStyle === 'RADAR_SPLIT_SPORT' ? 'radar-box' : 'speed-row'}}">
+          <text class="speed-val">{{speedKph}} km/h</text>
+          <div class="limit-badge" if="{{speedLimitKph > 0}}" style="border-color: {{speedLimitBorder}};">
+            <text class="limit-txt">{{speedLimitKph}}</text>
+          </div>
+          <text class="eta-val">{{etaText}} · {{remKmText}}</text>
+        </div>
+
+        <!-- Step List Drawer (hidden when Rain Lock active) -->
+        <div class="step-list" if="{{stepListVisible}}">
+          <div class="step-item" for="{{steps}}">
+            <text class="step-txt">{{$item.text}}</text>
+          </div>
+        </div>
+
+        <!-- 3 Bottom Control Buttons (hidden when Rain Lock active) -->
+        <div class="bottom-bar" if="{{showBottomBar}}">
+          <input class="ctl-btn" type="button" value="Kiểu" onclick="onCycleStyle" />
+          <input class="ctl-btn" type="button" value="Lộ trình" onclick="onToggleStepList" />
+          <input class="ctl-btn" type="button" value="Xoay {{rotationDeg}}°" onclick="onRotateScreen" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- P0 CallAlert Overlay Banner (35-40% height, stacked above nav) -->
+  <div class="call-banner" if="{{callVisible}}" style="height: {{callBannerPct}}%;">
+    <text class="call-app">{{callAppName}}</text>
+    <text class="call-caller">{{callCaller}}</text>
+    <input class="call-mute" type="button" value="Tắt chuông" onclick="onMuteCall" />
+  </div>
+</stack>

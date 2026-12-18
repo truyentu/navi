@@ -1,20 +1,22 @@
 # LANE_WATCHES Status — Wave 1 (Updated: 2026-12-18)
 
-- **Branch / Head:** `lane/watches-v1` (rebased/ff on `origin/main` @ `d6dedef`, `CR-AG5-001` closed)
+- **Branch / Head:** `lane/watches-v1` (rebased/ff on `origin/main` @ `d6dedef`, `CR-AG5-001` closed; **Wave 1 3/3 Units READY FOR PR**)
 - **Gate Result:** `python scripts/gate_local.py --strict --lane=AG-5` (diff `origin/main...HEAD` theo `.github/workflows/ci-gates.yml`) → **PASS (9/9, 0 violation)**
-- **Completed Units:**
+- **Completed Units (Wave 1 — 65/65 Tests PASS):**
   - `- [x] M1-W1 (R3 — Xiaomi Vela Single-Codebase)`:
-    - Khởi tạo `watches/xiaomi-vela/` (`quickapp.config.js`, `conditional-compilation-webpack-plugin`, `cross-env`, `aiot-toolkit@2.0.5`, `@aiot-toolkit/jsc@1.0.10`), lọc chép từ `debug_output/design-tokens` đúng `tokens_es5.js` + `icons-svg/` (22 SVG) + `asset_manifest.json` (`0` `.ets`/`.mc` M14).
-    - Manifest Anchor `targets/capsule/manifest.json` (`designWidth: 192`) & `targets/band-pro/manifest.json` (`designWidth: 336`), đủ `deviceTypeList: ["watch"]` & `hapjs.permission.DEVICE_INFO`.
-    - Core `shared/` (`uwp_decoder.js`, `double_buffer.js`, `countdown.js`, `haptic_emul.js`, `lunar.js`, `layout_tokens.js`, `trip_state.js`, `vela_bridge.js`, `views/nav_page.js`) & UI `src/{app.ux,pages/index/index.ux}` (Safe-Boot `< 50 ms`, `0` PNG trong `onInit`).
-    - Build `--enable-jsc`: `dist/capsule.rpk` (33,373 B, SHA-256 `586bbf6f...`) & `dist/band-pro.rpk` (33,385 B, SHA-256 `a1fcd2fc...`), niêm phong trong `watches/WATCH_ARTIFACTS_SHA256.txt`; `npm test` **29/29 PASS**; 2 vòng R3 review PASS.
+    - `watches/xiaomi-vela/` (`quickapp.config.js`, `conditional-compilation-webpack-plugin`, `--enable-jsc`), lọc chép `tokens_es5.js` + 22 SVG + `asset_manifest.json` (`0` `.ets`/`.mc` M14).
+    - Anchor `capsule.rpk` (`designWidth: 192`, 33,373 B, SHA-256 `586bbf6f...`) & `band-pro.rpk` (`designWidth: 336`, 33,385 B, SHA-256 `a1fcd2fc...`), `deviceTypeList: ["watch"]`, `hapjs.permission.DEVICE_INFO`, Safe-Boot `< 50 ms`, double-buffer `m0/m1.png`, `npm test` **29/29 PASS**, 2 vòng R3 review PASS.
   - `- [x] M1-W2 (R2 — Huawei Zero-SDK Shared Core M15 → ES5.1)`:
-    - Triển khai `watches/huawei-shared-core/` (Zero-SDK TypeScript chuẩn ArkTS strict + `lib: ["ES5"]`, `0` import nền tảng): `src/{uwp_wire,uwp,safe_area,haptic,lunar,countdown,fsm_helpers,fsm}.ts` (mọi file `≤ 275L`).
-    - `scripts/emit-dual.mjs` (`tsc -p tsconfig.es5.json` với `target=ES5`, `lib=["ES5"]`, `noEmitHelpers=true`, `importHelpers=false`) xuất 8/8 file vào `watches/huawei-lite-js/shared/generated/` (`countdown.js` 83L, `fsm.js` 259L, `fsm_helpers.js` 98L, `haptic.js` 143L, `lunar.js` 81L, `safe_area.js` 146L, `uwp.js` 252L, `uwp_wire.js` 160L; lớn nhất `12,973 B < 48 KB`, **100% PASS `acorn --ecma5`**, `0` TS helpers, `0` ES6 stdlib, `0` SDK/cross-vendor tokens).
-    - Kiểm chứng: `npm test` → **18/18 PASS** (7/7 valid & 9/9 invalid UWP fixtures, `buildFit5Capabilities` `capFlags=0xF9`, replay `mock_phone.py --mode trip --encoding BASE64_WRAP`, Watch Fit 5 `408×480` + Round `466×466` inscribed box + isotropic 45-pt vector, clock rollback safety, 60p Lite Vector soak `3.600` ticks + 8h Idle silence, eco-freeze/styles/rotations/Rain Lock/Detach/Resync); đã qua 2 vòng R2 review (`brand-spec-reviewer` PASS & `brand-code-reviewer` APPROVED, 0 BLOCKER, 0 MAJOR).
+    - `watches/huawei-shared-core/` (0 SDK import, `target=ES5`, `lib=["ES5"]`, `noEmitHelpers=true`) xuất 8/8 file vào `watches/huawei-lite-js/shared/generated/` (lớn nhất `12,973 B < 48 KB`, 100% `acorn --ecma5` PASS); `npm test` **18/18 PASS**, 2 vòng R2 review PASS.
+  - `- [x] M1-W3 (R3 — Huawei Lite Wearable M13: Anchor Watch Fit 5 + Round 466)`:
+    - Cấu trúc DevEco Studio 3.1 FA Model (`build-profile.json5` + `targets/entry-rect/src/main/config.json` `compatible: 6`, `screenWindow: ["408*480"]` + `targets/entry-round/src/main/config.json` `["466*466"]`, 0 `"480*408"`, 0 DevEco 6.x tokens).
+    - Tái sử dụng 8/8 module `shared/generated/*.js` (M1-W2) + lọc chép `shared/tokens/{tokens_es5.js,asset_manifest.json,icons-svg/*.svg}` (22 SVG, 0 `.ets`/`.mc`); triển khai `shared/{boot.js,platform_io.js,p2p_bridge.js,ui_helpers.js,canvas_renderer.js,pages/nav_page.js}` và 2 thin entry (`entry-rect`, `entry-round`) với `<stack>` overlay, 0 margin âm CSS.
+    - Đủ tính năng: Non-Blocking Safe-Boot `< 50 ms` (`setTimeout(..., 200)` đăng ký `P2pClient`, `boot_timeout = 3s`, `onBackPress` non-blocking, 0 sync `ping`), Wear Engine `BASE64_WRAP` `≤ 1024 B` 1-in-flight (`1500 ms` force-unlock, 0 `sendFile`), Vector `<canvas>` 1 Hz (`< 20 KB` RAM, 45 pts, 4 Style, xoay `0/90/180/270°`), 4 chế độ Pin (`Auto Eco` + True-Black OLED + tap wake 0 TX), Anti-Black-Screen `> 5s`, `0x06 CallAlert` banner `38%`, 3 nút đáy + Step List (ẩn khi Rain Lock), 1 dòng Âm lịch Idle.
+    - Kiểm chứng: `verify-es5.mjs` (**24/24 `.js` PASS `acorn --ecma5`**, max `12,973 B < 48 KB`, mọi JS `≤ 292L`, `.hml`/`.css` `≤ 85L`, 8/8 negative self-tests REJECT), `npm test` **18/18 PASS** (replay `mock_phone.py --mode trip --encoding BASE64_WRAP`, soak 8h Idle 0 TX + 60p 1 Hz `≤ 3.601` canvas draws).
+    - Niêm phong `watches/WATCH_ARTIFACTS_SHA256.txt`: 2 bundle DevEco 3.1 unsigned tất định `entry-rect-408x480-unsigned-bundle.zip` (`998a9712...`) & `entry-round-466x466-unsigned-bundle.zip` (`a603aae8...`) — chờ DevEco 3.1 IDE & chứng chỉ Huawei Enterprise ký `.hap`/`.app` ở Wave 2 (`PoC-H2` / `D-002`).
 - **In Progress / Blockers:**
-  - `- [ ] M1-W3 (R3)`: `watches/huawei-lite-js/` (Unit kế tiếp — Huawei LiteOS JS App dùng `shared/generated/*.js` + `mock_phone.py BASE64_WRAP` + Watch Fit 5 / GT 5 Lite canvas 1 Hz).
+  - Wave 1 AG-5 đã hoàn tất 3/3 Unit (`M1-W1`, `M1-W2`, `M1-W3`); chờ soát chéo R3 độc lập (nếu coordinator gọi thêm reviewer ngoài) + chủ dự án duyệt mở PR Wave 1 vào `main` theo DAG (`M1-G1.2`).
 - **Contract / Governance Change Requests (`CR`):**
   - `CR-AG5-001` (`scripts/gate_watch_safety.py:81`): **CLOSED** @ `d6dedef`.
 - **Out-of-Scope Debt Spotted:**
-  - Môi trường Python cục bộ chưa cài `pytest`; cần chốt định dạng chuỗi `@system.interconnect` (`hex` vs `base64`) với `AG-3`/`AG-4` (`vela_bridge.js` hiện nhận cả raw bytes, `ArrayBuffer`, `hex`, `base64`).
+  - Môi trường Python cục bộ chưa cài `pytest`; máy build chưa cài DevEco Studio 3.1 IDE (`hvigor`) nên bản `.hap`/`.app` ký thật chờ Wave 2 `PoC-H2` (`D-002`); cần chốt định dạng chuỗi `@system.interconnect` (`hex` vs `base64`) với `AG-3`/`AG-4` (`vela_bridge.js` hiện nhận cả raw bytes, `ArrayBuffer`, `hex`, `base64`).

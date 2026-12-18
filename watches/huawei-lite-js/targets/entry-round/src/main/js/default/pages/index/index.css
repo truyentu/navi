@@ -1,0 +1,89 @@
+/* DevEco 3.1 Lite Wearable CSS for Round 466*466 frame */
+/* Strict invariant: ZERO negative margins (unsupported on ace_engine_lite). */
+
+.root-round { width: 100%; height: 100%; background-color: #000000; }
+
+.stage-round {
+  width: 466px;
+  height: 466px;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  background-color: #000000;
+}
+
+.idle-box {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+.idle-clock { font-size: 36px; color: #ffffff; }
+.idle-lunar { font-size: 22px; color: #00e5ff; margin-top: 10px; }
+.splash-hint { font-size: 18px; color: #ffb300; margin-top: 12px; }
+.idle-hint { font-size: 18px; color: #94a3b8; margin-top: 12px; text-align: center; }
+.target-tag { font-size: 16px; color: #64748b; margin-top: 10px; }
+
+.nav-round {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.top-row {
+  width: 68%;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.clock-sm { font-size: 26px; color: #ffffff; }
+.pwr-pill { font-size: 14px; color: #00e5ff; border-width: 1px; border-color: #00e5ff; border-radius: 10px; padding-left: 6px; padding-right: 6px; }
+.eco-pill { font-size: 15px; color: #00e676; margin-top: 2px; }
+.link-warn { font-size: 15px; color: #ff1744; }
+.rain-pill { font-size: 14px; color: #94a3b8; }
+
+.canvas-wrap { justify-content: center; align-items: center; margin-top: 4px; }
+.nav-canvas { background-color: #000000; }
+
+.hud-box { width: 88%; flex-direction: column; align-items: center; }
+.style-chip { font-size: 14px; }
+.turn-row { flex-direction: row; align-items: center; justify-content: center; }
+.arrow-lg { font-size: 58px; margin-right: 8px; }
+.arrow-md { font-size: 38px; margin-right: 8px; }
+.dist-val { font-size: 48px; }
+.lane-next { font-size: 15px; color: #00e5ff; margin-top: 2px; }
+.street-val { font-size: 20px; color: #ffffff; text-align: center; }
+.zone-val { font-size: 15px; color: #ffb300; margin-top: 2px; }
+
+.speed-row { width: 78%; flex-direction: row; justify-content: space-between; align-items: center; }
+.speed-val { font-size: 26px; color: #ffffff; }
+.limit-badge { width: 42px; height: 42px; border-radius: 21px; border-width: 4px; justify-content: center; align-items: center; }
+.limit-txt { font-size: 18px; color: #ffffff; }
+.eta-val { font-size: 16px; color: #94a3b8; }
+
+.step-list { width: 82%; flex-direction: column; background-color: #0a111d; padding: 6px; border-radius: 10px; }
+.step-item { padding-top: 2px; padding-bottom: 2px; }
+.step-txt { font-size: 15px; color: #e2e8f0; }
+
+.bottom-bar { width: 70%; flex-direction: row; justify-content: space-between; align-items: center; margin-top: 4px; }
+.ctl-btn { height: 38px; font-size: 14px; color: #ffffff; background-color: #1e293b; border-radius: 14px; padding-left: 6px; padding-right: 6px; }
+
+.call-banner {
+  width: 100%;
+  background-color: #0a111d;
+  border-width: 3px;
+  border-color: #00e676;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 8px;
+}
+
+.call-app { font-size: 18px; color: #00e676; }
+.call-caller { font-size: 20px; color: #ffffff; margin-top: 4px; }
+.call-mute { margin-top: 8px; height: 38px; font-size: 15px; color: #ffffff; background-color: #ff1744; border-radius: 16px; padding-left: 12px; padding-right: 12px; }
