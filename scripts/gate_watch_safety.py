@@ -38,12 +38,13 @@ def _parse_int_like(val: object) -> int | None:
 def _scan_huawei_lite(rel: str, text: str) -> list[str]:
     errs: list[str] = []
     low = rel.lower()
-    if low.endswith(("config.json", "build-profile.json5", "app.json5")):
+    name = Path(rel).name.lower()
+    if name in {"config.json", "build-profile.json5", "app.json5"}:
         if "480*408" in text:
             errs.append(f"[WatchSafetyTokenScanGate] {rel} uses forbidden screenWindow '480*408' (must be '408*480')")
         if "compileSdkVersion" in text or "60101024" in text:
             errs.append(f"[WatchSafetyTokenScanGate] {rel} contains DevEco 6.x apiVersion token (Error 40/47)")
-        if low.endswith("config.json"):
+        if name == "config.json":
             try:
                 data = json.loads(text)
             except json.JSONDecodeError:
@@ -78,7 +79,7 @@ def _scan_xiaomi_vela(rel: str, text: str) -> list[str]:
     errs: list[str] = []
     low = rel.lower()
     is_tight_target = any(seg in low for seg in ("/capsule/", "/bandpro/", "/band-pro/"))
-    if low.endswith(("manifest.json", "manifest.tmpl.json")):
+    if Path(rel).name.lower() in {"manifest.json", "manifest.tmpl.json"}:
         try:
             data = json.loads(text)
         except json.JSONDecodeError:
@@ -112,7 +113,7 @@ def _scan_xiaomi_vela(rel: str, text: str) -> list[str]:
 def _scan_amazfit_zeppos(rel: str, text: str) -> list[str]:
     errs: list[str] = []
     low = rel.lower()
-    if low.endswith("app.json"):
+    if Path(rel).name.lower() == "app.json":
         try:
             data = json.loads(text)
         except json.JSONDecodeError:
