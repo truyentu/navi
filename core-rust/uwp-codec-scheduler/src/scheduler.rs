@@ -169,6 +169,14 @@ impl TxScheduler {
         }
     }
 
+    /// Purges stale non-critical slots (`P1` telemetry & `P2` map frames) on terminal
+    /// transitions such as `Navigating -> Arrived`, preserving `P0` (`ARRIVED`, `0x06 CallAlert`)
+    /// and transport `in_flight`.
+    pub fn clear_non_critical(&mut self) {
+        self.p1_slot = None;
+        self.p2_queue.clear();
+    }
+
     pub fn activity(&self) -> SchedulerActivity {
         self.activity
     }

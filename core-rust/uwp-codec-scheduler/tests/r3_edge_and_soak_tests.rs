@@ -318,3 +318,36 @@ fn haptic_presets_toggles_and_mixed_traffic_4h_soak() {
         assert!(sched.stats().tx_dispatched >= 14_400);
     }
 }
+
+#[test]
+fn clear_non_critical_purges_p1_p2_preserving_p0_and_is_request_enabled_is_pure() {
+    let profile = load_anchor("xiaomi/band9pro.json");
+    let mut sched = TxScheduler::new(profile);
+    sched.set_activity(SchedulerActivity::Navigating);
+    sched.enqueue(TxPacket { priority: TxPriority::P1LatestTelemetry, seq: 1, wire_bytes: nav_wire(1, 200, 0) }).unwrap();
+    sched.enqueue(TxPacket { priority: TxPriority::P2PreemptibleMap, seq: 2, wire_bytes: bitmap_wire(2, 0, 1) }).unwrap();
+    sched.enqueue(TxPacket { priority: TxPriority::P0Critical, seq: 3, wire_bytes: call_wire(3) }).unwrap();
+    sched.clear_non_critical();
+    let p0 = sched.poll_next(1_000).expect("P0 CallAlert must remain");
+    assert_eq!((p0.priority, p0.seq), (TxPriority::P0Critical, 3));
+    assert!(sched.ack(3, 1_010));
+    assert!(sched.poll_next(1_020).is_none(), "P1 and P2 must be purged");
+
+    let mut ctrl = HapticController::new(
+        HapticSettings {
+            preset: HapticPreset::DriverFocus,
+            speedcam_enabled: false,
+            ..Default::default()
+        },
+        15,
+    );
+    assert!(!ctrl.is_request_enabled(HapticRequest { code: HapticCode::OffRoute, maneuver_dist_m: Some(20), call_id: None }));
+    assert!(!ctrl.is_request_enabled(HapticRequest { code: HapticCode::SpeedCamAlert, maneuver_dist_m: Some(20), call_id: None }));
+    assert!(ctrl.is_request_enabled(HapticRequest { code: HapticCode::TurnLeft, maneuver_dist_m: Some(30), call_id: None }));
+    // Pure read-only check must not consume cooldown or increment suppressed counter.
+    assert_eq!(ctrl.suppressed_by_cooldown(), 0);
+    assert_eq!(
+        ctrl.evaluate(HapticRequest { code: HapticCode::TurnLeft, maneuver_dist_m: Some(30), call_id: None }, 1_000),
+        HapticCode::TurnLeft
+    );
+}

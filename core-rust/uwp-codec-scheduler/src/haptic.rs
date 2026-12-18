@@ -126,15 +126,17 @@ impl HapticController {
         self.muted_calls.clear();
     }
 
-    pub fn evaluate(&mut self, req: HapticRequest, now_ms: u64) -> HapticCode {
-        if req.code == HapticCode::None
-            || !self.settings.master_enabled
-            || self.settings.preset == HapticPreset::Off
-        {
-            return HapticCode::None;
-        }
+    /// Pure read-only check whether `req` is enabled by the current haptic settings/preset matrix
+    /// (without consuming cooldown state).
+    pub fn is_request_enabled(&self, req: HapticRequest) -> bool {
+        req.code != HapticCode::None
+            && self.settings.master_enabled
+            && self.settings.preset != HapticPreset::Off
+            && self.is_allowed_by_matrix(req)
+    }
 
-        if !self.is_allowed_by_matrix(req) {
+    pub fn evaluate(&mut self, req: HapticRequest, now_ms: u64) -> HapticCode {
+        if !self.is_request_enabled(req) {
             return HapticCode::None;
         }
 
