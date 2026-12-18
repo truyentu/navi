@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Deterministic DevEco Studio 3.1 FA Model bundle packager for Huawei Lite Wearable (M13).
-// Runs verify-es5.mjs first, validates entry-rect (408*480) & entry-round (466*466) manifests,
-// packages self-contained ES5.1 sources + filtered tokens/SVGs (0 .ets/.mc) directly in-memory
-// into reproducible unsigned bundle zips in watches/huawei-lite-js/dist/ with SHA-256 digests.
+// Runs verify-es5.mjs first, validates entry-rect (408*480) & entry-round (466*466) manifests
+// and $media:icon resources, and packages self-contained ES5.1 sources + filtered tokens/SVGs
+// (0 .ets/.mc) into reproducible unsigned bundle zips in watches/huawei-lite-js/dist/.
 // Note: Final signed .hap/.app compilation requires DevEco Studio 3.1 IDE + Huawei Enterprise cert (Wave 2 PoC-H2).
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -25,7 +25,8 @@ const REPO_PAGE_IMPORT = "'../../../../../../../../shared/pages/nav_page.js'";
 const STAGED_PAGE_IMPORT = "'../../shared/pages/nav_page.js'";
 
 function validateTargetConfig(target) {
-  const cfgPath = path.join(LITE_ROOT, 'targets', target.name, 'src', 'main', 'config.json');
+  const mainDir = path.join(LITE_ROOT, 'targets', target.name, 'src', 'main');
+  const cfgPath = path.join(mainDir, 'config.json');
   const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
   if (cfg.app?.apiVersion?.compatible !== 6 || cfg.app?.apiVersion?.target !== 6) {
     throw new Error(`${target.name}: apiVersion must be compatible=6, target=6`);
@@ -37,12 +38,17 @@ function validateTargetConfig(target) {
   if (cfg.module?.js?.[0]?.window?.designWidth !== target.expectedWidth) {
     throw new Error(`${target.name}: designWidth mismatch`);
   }
+  const iconPath = path.join(mainDir, 'resources', 'base', 'media', 'icon.png');
+  if (!fs.existsSync(iconPath)) {
+    throw new Error(`${target.name}: missing $media:icon at ${iconPath}`);
+  }
 }
 
-function buildDeterministicZipDirect(targetDir, sharedDir, buildProfilePath, outZip) {
+function buildDeterministicZipDirect(targetDir, sharedDir, outZip) {
   const py = [
     'import os, sys, zipfile',
-    'target_dir, shared_dir, bp_path, out_zip, old_imp, new_imp = sys.argv[1:7]',
+    'target_dir, shared_dir, out_zip, old_imp, new_imp = sys.argv[1:6]',
+    'TEXT_EXTS = (".js", ".json", ".json5", ".hml", ".css", ".svg", ".txt", ".md")',
     'entries = []',
     'def collect(root_dir, prefix):',
     '    for root, dirs, files in os.walk(root_dir):',
@@ -56,15 +62,21 @@ function buildDeterministicZipDirect(targetDir, sharedDir, buildProfilePath, out
     '            entries.append((arc, full))',
     'collect(target_dir, "")',
     'collect(shared_dir, "src/main/js/default/shared")',
-    'entries.append(("build-profile.json5", bp_path))',
     'entries.sort(key=lambda x: x[0])',
     'rewritten = False',
+    'has_icon = False',
     'with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:',
     '    for arc, full in entries:',
     '        info = zipfile.ZipInfo(arc, date_time=(2026, 12, 18, 0, 0, 0))',
     '        info.compress_type = zipfile.ZIP_DEFLATED',
     '        info.external_attr = 0o644 << 16',
-    '        raw = open(full, "rb").read().replace(b"\\r\\n", b"\\n")',
+    '        raw = open(full, "rb").read()',
+    '        if arc.lower().endswith(TEXT_EXTS):',
+    '            raw = raw.replace(b"\\r\\n", b"\\n")',
+    '        if arc == "src/main/resources/base/media/icon.png":',
+    '            if not raw.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):',
+    '                raise RuntimeError("Invalid PNG header for icon.png")',
+    '            has_icon = True',
     '        if arc == "src/main/js/default/pages/index/index.js":',
     '            txt = raw.decode("utf-8")',
     '            if old_imp not in txt:',
@@ -74,9 +86,11 @@ function buildDeterministicZipDirect(targetDir, sharedDir, buildProfilePath, out
     '        zf.writestr(info, raw)',
     'if not rewritten:',
     '    raise RuntimeError("Missing pages/index/index.js")',
+    'if not has_icon:',
+    '    raise RuntimeError("Missing src/main/resources/base/media/icon.png")',
   ].join('\n');
   execFileSync('python', [
-    '-c', py, targetDir, sharedDir, buildProfilePath, outZip, REPO_PAGE_IMPORT, STAGED_PAGE_IMPORT,
+    '-c', py, targetDir, sharedDir, outZip, REPO_PAGE_IMPORT, STAGED_PAGE_IMPORT,
   ], { stdio: 'pipe' });
 }
 
@@ -89,13 +103,12 @@ function main() {
   fs.mkdirSync(DIST_DIR, { recursive: true });
   const results = [];
   const sharedDir = path.join(LITE_ROOT, 'shared');
-  const bpPath = path.join(LITE_ROOT, 'build-profile.json5');
 
   for (const target of TARGETS) {
     validateTargetConfig(target);
     const targetDir = path.join(LITE_ROOT, 'targets', target.name);
     const outZip = path.join(DIST_DIR, target.outZip);
-    buildDeterministicZipDirect(targetDir, sharedDir, bpPath, outZip);
+    buildDeterministicZipDirect(targetDir, sharedDir, outZip);
     results.push({
       target: target.name,
       relPath: path.relative(REPO_ROOT, outZip).replace(/\\/g, '/'),

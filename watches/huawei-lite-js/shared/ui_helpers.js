@@ -1,5 +1,5 @@
 'use strict';
-// Vietnamese UI formatting & design-token helpers for Huawei Lite Wearable (ES5.1).
+// Vietnamese UI formatting, physical Lite Wearable viewport clamping & design-token helpers (ES5.1).
 // Consumes filtered tokens_es5.js synced from contracts/design-tokens/tokens.json.
 
 var tokens = require('./tokens/tokens_es5.js');
@@ -101,6 +101,40 @@ function formatStepItems(steps) {
   return out;
 }
 
+function computePhysicalStage(archetype, screenW, screenH, layout, callBannerPct) {
+  // ace_engine_lite renders inside fixed physical screenW*screenH (408*480 / 466*466).
+  // Lock stageW/stageH to physical display bounds so 90/270 deg rotation never clips controls.
+  var padX = layout && typeof layout.padX === 'number' ? layout.padX : 16;
+  var padY = layout && typeof layout.padY === 'number' ? layout.padY : 16;
+  var innerW = Math.max(64, screenW - 2 * padX);
+  var innerH = Math.max(64, screenH - 2 * padY);
+  var box = layout && layout.canvasBox ? layout.canvasBox : { w: innerW, h: 176 };
+  var isLand = Boolean(layout && layout.isLandscape);
+  var canvasW;
+  var canvasH;
+
+  if (archetype === 'ROUND') {
+    canvasW = Math.min(box.w, Math.floor(innerW * 0.56));
+    canvasH = Math.min(box.h, Math.floor(innerH * 0.37));
+  } else if (isLand) {
+    canvasW = Math.min(box.w, Math.floor(innerW * 0.68));
+    canvasH = Math.min(box.h, Math.floor(innerH * 0.44));
+  } else {
+    canvasW = Math.min(box.w, innerW);
+    canvasH = Math.min(box.h, Math.floor(innerH * 0.41));
+  }
+  var pct = typeof callBannerPct === 'number' && callBannerPct >= 35 && callBannerPct <= 40 ? callBannerPct : 38;
+  return {
+    stageW: screenW,
+    stageH: screenH,
+    padX: padX,
+    padY: padY,
+    canvasW: Math.max(64, canvasW),
+    canvasH: Math.max(64, canvasH),
+    callBannerH: Math.round((screenH * pct) / 100)
+  };
+}
+
 module.exports = {
   TOKENS: tokens,
   STYLE_LABELS: STYLE_LABELS,
@@ -109,5 +143,6 @@ module.exports = {
   buildZoneBadge: buildZoneBadge,
   getRouteColor: getRouteColor,
   clampClockPx: clampClockPx,
-  formatStepItems: formatStepItems
+  formatStepItems: formatStepItems,
+  computePhysicalStage: computePhysicalStage
 };

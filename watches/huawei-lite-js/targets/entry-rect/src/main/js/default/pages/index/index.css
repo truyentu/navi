@@ -11,46 +11,48 @@
 .idle-hint { font-size: 18px; color: #94a3b8; margin-top: 12px; text-align: center; }
 .target-tag { font-size: 16px; color: #64748b; margin-top: 12px; }
 
-.nav-port { width: 100%; height: 100%; flex-direction: column; justify-content: space-between; align-items: center; }
-.nav-land { width: 100%; height: 100%; flex-direction: row; justify-content: space-between; align-items: center; }
+.nav-shell { width: 100%; height: 100%; flex-direction: column; justify-content: space-between; align-items: center; }
+.nav-port { width: 100%; flex-direction: column; justify-content: space-between; align-items: center; }
+.nav-land { width: 100%; flex-direction: row; justify-content: space-between; align-items: center; }
 .col-full { width: 100%; flex-direction: column; align-items: center; }
 .col-map-land { width: 72%; flex-direction: column; align-items: center; }
-.col-hud-land { width: 28%; flex-direction: column; justify-content: space-between; align-items: center; }
+.col-hud-land { width: 28%; flex-direction: column; justify-content: center; align-items: center; }
 
 .top-row { width: 100%; flex-direction: row; justify-content: space-between; align-items: center; }
 .clock-sm { font-size: 26px; color: #ffffff; }
 .pwr-pill { font-size: 15px; color: #00e5ff; border-width: 1px; border-color: #00e5ff; border-radius: 10px; padding-left: 6px; padding-right: 6px; padding-top: 2px; padding-bottom: 2px; }
 .eco-row { width: 100%; justify-content: center; align-items: center; margin-top: 4px; }
 .eco-pill { font-size: 16px; color: #00e676; border-width: 1px; border-color: #00e676; border-radius: 10px; padding-left: 8px; padding-right: 8px; padding-top: 2px; padding-bottom: 2px; }
-.link-warn { font-size: 15px; color: #ff1744; }
+.link-warn { font-size: 14px; color: #ff1744; }
+.detach-tag { font-size: 13px; color: #ffb300; }
 .rain-pill { font-size: 15px; color: #94a3b8; }
 
 .canvas-wrap { width: 100%; justify-content: center; align-items: center; margin-top: 4px; }
 .nav-canvas { background-color: #000000; }
 
 .hud-box { width: 100%; flex-direction: column; align-items: center; }
-.style-chip { font-size: 15px; }
+.style-chip { font-size: 14px; }
 .turn-row { flex-direction: row; align-items: center; justify-content: center; }
-.arrow-lg { font-size: 60px; margin-right: 8px; }
-.arrow-md { font-size: 40px; margin-right: 8px; }
-.dist-val { font-size: 52px; }
-.maneuver-lbl { font-size: 18px; color: #e2e8f0; }
-.lane-next { font-size: 16px; color: #00e5ff; margin-top: 4px; }
-.street-val { font-size: 22px; color: #ffffff; text-align: center; }
-.zone-val { font-size: 16px; color: #ffb300; margin-top: 4px; }
+.arrow-lg { font-size: 56px; margin-right: 8px; }
+.arrow-md { font-size: 36px; margin-right: 8px; }
+.dist-val { font-size: 48px; }
+.maneuver-lbl { font-size: 17px; color: #e2e8f0; }
+.lane-next { font-size: 15px; color: #00e5ff; margin-top: 2px; }
+.street-val { font-size: 20px; color: #ffffff; text-align: center; }
+.zone-val { font-size: 15px; color: #ffb300; margin-top: 2px; }
 
 .speed-row { width: 100%; flex-direction: row; justify-content: space-between; align-items: center; }
 .radar-box { width: 100%; flex-direction: column; align-items: center; background-color: #0a111d; padding: 6px; border-radius: 12px; }
-.speed-val { font-size: 28px; color: #ffffff; }
-.limit-badge { width: 44px; height: 44px; border-radius: 22px; border-width: 4px; justify-content: center; align-items: center; }
-.limit-txt { font-size: 20px; color: #ffffff; }
-.eta-val { font-size: 17px; color: #94a3b8; }
+.speed-val { font-size: 24px; color: #ffffff; }
+.limit-badge { width: 42px; height: 42px; border-radius: 21px; border-width: 4px; justify-content: center; align-items: center; }
+.limit-txt { font-size: 18px; color: #ffffff; }
+.eta-val { font-size: 16px; color: #94a3b8; }
 
 .step-list { width: 100%; flex-direction: column; background-color: #0a111d; padding: 6px; border-radius: 10px; margin-top: 4px; }
 .step-item { padding-top: 3px; padding-bottom: 3px; }
-.step-txt { font-size: 16px; color: #e2e8f0; }
+.step-txt { font-size: 15px; color: #e2e8f0; }
 
-.bottom-bar { width: 100%; flex-direction: row; justify-content: space-between; align-items: center; margin-top: 6px; }
+.bottom-bar { width: 100%; flex-direction: row; justify-content: space-between; align-items: center; margin-top: 4px; }
 .ctl-btn { height: 40px; font-size: 15px; color: #ffffff; background-color: #1e293b; border-radius: 14px; padding-left: 8px; padding-right: 8px; }
 
 .call-banner { width: 100%; background-color: #0a111d; border-width: 3px; border-color: #00e676; flex-direction: column; justify-content: center; align-items: center; padding: 8px; }

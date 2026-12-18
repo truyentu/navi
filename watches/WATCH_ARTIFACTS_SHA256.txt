@@ -3,5 +3,5 @@
 586bbf6f87979084ececc349e1188d54ee911148cd8d9178bacd0639a29486aa  watches/xiaomi-vela/dist/capsule.rpk
 a1fcd2fc86f1ca764e68497e040fc557ee6e41f30f9fc746b83f47587798cb5e  watches/xiaomi-vela/dist/band-pro.rpk
 # Wave 1 M1-W3 (Huawei Lite Wearable DevEco 3.1 API 6 unsigned FA-Model bundles; final signed .hap/.app in Wave 2 PoC-H2 / D-002)
-998a9712e74269051edd7239f6b8737784d1534448c3554a453d2be98fcefff5  watches/huawei-lite-js/dist/entry-rect-408x480-unsigned-bundle.zip
-a603aae81aa031170bdd2f1aa8ef42d5fcc9ebe8fc1bd4ca1d8132830cd22f7b  watches/huawei-lite-js/dist/entry-round-466x466-unsigned-bundle.zip
+460dcb48943ab834dd8ad0d67df1949d80d842a01feaea3cfdc3d35c1c59fe85  watches/huawei-lite-js/dist/entry-rect-408x480-unsigned-bundle.zip
+7c30b9f54483d231ee93828595a556accb1789e4884c621f714d9d80be3e7cb7  watches/huawei-lite-js/dist/entry-round-466x466-unsigned-bundle.zip

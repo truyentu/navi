@@ -45,6 +45,7 @@
 .pwr-pill { font-size: 14px; color: #00e5ff; border-width: 1px; border-color: #00e5ff; border-radius: 10px; padding-left: 6px; padding-right: 6px; }
 .eco-pill { font-size: 15px; color: #00e676; margin-top: 2px; }
 .link-warn { font-size: 15px; color: #ff1744; }
+.detach-tag { font-size: 14px; color: #ffb300; }
 .rain-pill { font-size: 14px; color: #94a3b8; }
 
 .canvas-wrap { justify-content: center; align-items: center; margin-top: 4px; }
@@ -53,14 +54,16 @@
 .hud-box { width: 88%; flex-direction: column; align-items: center; }
 .style-chip { font-size: 14px; }
 .turn-row { flex-direction: row; align-items: center; justify-content: center; }
-.arrow-lg { font-size: 58px; margin-right: 8px; }
-.arrow-md { font-size: 38px; margin-right: 8px; }
-.dist-val { font-size: 48px; }
+.arrow-lg { font-size: 56px; margin-right: 8px; }
+.arrow-md { font-size: 36px; margin-right: 8px; }
+.dist-val { font-size: 46px; }
+.maneuver-lbl { font-size: 16px; color: #e2e8f0; }
 .lane-next { font-size: 15px; color: #00e5ff; margin-top: 2px; }
 .street-val { font-size: 20px; color: #ffffff; text-align: center; }
 .zone-val { font-size: 15px; color: #ffb300; margin-top: 2px; }
 
 .speed-row { width: 78%; flex-direction: row; justify-content: space-between; align-items: center; }
+.radar-box { width: 78%; flex-direction: column; align-items: center; background-color: #0a111d; padding: 6px; border-radius: 12px; }
 .speed-val { font-size: 26px; color: #ffffff; }
 .limit-badge { width: 42px; height: 42px; border-radius: 21px; border-width: 4px; justify-content: center; align-items: center; }
 .limit-txt { font-size: 18px; color: #ffffff; }

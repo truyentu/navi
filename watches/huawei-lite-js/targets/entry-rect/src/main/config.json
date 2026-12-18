@@ -24,7 +24,8 @@
     "distro": {
       "deliveryWithInstall": true,
       "moduleName": "entry-rect",
-      "moduleType": "entry"
+      "moduleType": "entry",
+      "installationFree": false
     },
     "distroFilter": {
       "screenShape": {
@@ -43,10 +44,22 @@
     "abilities": [
       {
         "name": "default",
+        "srcLanguage": "js",
         "type": "page",
+        "launchType": "standard",
         "visible": true,
         "icon": "$media:icon",
-        "label": "Navi2"
+        "label": "Navi2",
+        "skills": [
+          {
+            "entities": [
+              "entity.system.home"
+            ],
+            "actions": [
+              "action.system.home"
+            ]
+          }
+        ]
       }
     ],
     "js": [

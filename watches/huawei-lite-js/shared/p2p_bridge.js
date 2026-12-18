@@ -85,9 +85,10 @@ function createP2pBridge(opts) {
 
     unlockTimerId = timers.setTimeout(function () {
       unlockTimerId = null;
-      if (completed) return;
+      if (completed || !started) return;
       completed = true;
       stats.forceUnlocks += 1;
+      stats.txFailed += 1;
       isTransferring = false;
       drainTxQueue();
     }, FORCE_UNLOCK_MS);
@@ -95,10 +96,11 @@ function createP2pBridge(opts) {
     try {
       var msg = ioMod.buildWearEngineMessage(platform, b64Payload);
       client.send(msg, {
-        onSuccess: function () { onDone(true); },
+        // Wear Engine fires onSuccess upon native submit; delivery finishes in onSendResult(207/206) or timeout.
+        onSuccess: function () {},
         onFailure: function () { onDone(false); },
         onSendResult: function (res) {
-          var code = res && typeof res.code === 'number' ? res.code : 207;
+          var code = ioMod.parseSendResultCode(res);
           onDone(code === 207 || code === 0);
         }
       });
@@ -161,8 +163,16 @@ function createP2pBridge(opts) {
     stats.rxFrames += 1;
     var vm = fsm.getViewModel();
     bright.apply(platform, vm.screenPolicy, vm.phase, ts);
-    if (onViewUpdate) onViewUpdate(vm);
+    if (onViewUpdate) onViewUpdate(vm, ts);
     return res;
+  }
+
+  function safeUnregister(client) {
+    if (client && typeof client.unregisterReceiver === 'function') {
+      try {
+        client.unregisterReceiver({ onSuccess: function () {}, onFailure: function () {} });
+      } catch (_e) {}
+    }
   }
 
   function start() {
@@ -173,27 +183,42 @@ function createP2pBridge(opts) {
     bright.apply(platform, vm0.screenPolicy, vm0.phase, nowFn());
 
     var client = platform.p2pClient;
-    if (!client || typeof client.registerReceiver !== 'function') return;
+    if (!client || typeof client.registerReceiver !== 'function') {
+      receiverRegistered = false;
+      if (onRegistered) onRegistered(false);
+      return;
+    }
     if (typeof client.setPeerPkgName === 'function') {
       try { client.setPeerPkgName(peerPkgName); } catch (_e1) {}
     }
     if (typeof client.setPeerFingerPrint === 'function') {
       try { client.setPeerFingerPrint(peerFingerPrint); } catch (_e2) {}
     }
-    client.registerReceiver({
-      onSuccess: function () {
-        receiverRegistered = true;
-        sendDeviceCapabilities();
-        if (onRegistered) onRegistered(true);
-      },
-      onFailure: function () {
-        receiverRegistered = false;
-        if (onRegistered) onRegistered(false);
-      },
-      onReceiveMessage: function (data) {
-        handleIncomingMessage(data, nowFn());
-      }
-    });
+    try {
+      client.registerReceiver({
+        onSuccess: function () {
+          if (!started) {
+            safeUnregister(client);
+            return;
+          }
+          receiverRegistered = true;
+          sendDeviceCapabilities();
+          if (onRegistered) onRegistered(true);
+        },
+        onFailure: function () {
+          if (!started) return;
+          receiverRegistered = false;
+          if (onRegistered) onRegistered(false);
+        },
+        onReceiveMessage: function (data) {
+          if (!started) return;
+          handleIncomingMessage(data, nowFn());
+        }
+      });
+    } catch (_eReg) {
+      receiverRegistered = false;
+      if (onRegistered) onRegistered(false);
+    }
   }
 
   function tick(nowMs) {
@@ -202,7 +227,7 @@ function createP2pBridge(opts) {
     var res = fsm.tick(ts);
     var vm = fsm.getViewModel();
     bright.apply(platform, vm.screenPolicy, vm.phase, ts);
-    if (onViewUpdate) onViewUpdate(vm);
+    if (onViewUpdate) onViewUpdate(vm, ts);
     return res;
   }
 
@@ -223,9 +248,8 @@ function createP2pBridge(opts) {
     txQueue = [];
     stats.queuedTx = 0;
     bright.apply(platform, { keepScreenOn: false, dimmed: false, powerMode: 'AUTO_ECO' }, 'IDLE', nowFn());
-    if (platform && platform.p2pClient && receiverRegistered &&
-        typeof platform.p2pClient.unregisterReceiver === 'function') {
-      try { platform.p2pClient.unregisterReceiver({ onSuccess: function () {}, onFailure: function () {} }); } catch (_e) {}
+    if (platform && platform.p2pClient && receiverRegistered) {
+      safeUnregister(platform.p2pClient);
     }
     receiverRegistered = false;
     fsm.destroy();

@@ -1,7 +1,7 @@
 'use strict';
 // Huawei Lite Wearable 1 Hz Vector <canvas> renderer (ES5.1, < 20 KB RAM budget).
 // Uses pre-allocated scratch arrays and sin/cos LUT for 0/90/180/270 deg rotation
-// with zero per-frame array/object churn to protect JerryScript heap on Watch Fit 5.
+// with isotropic viewport scaling and zero per-frame array/object churn on JerryScript.
 
 var uiHelpers = require('./ui_helpers.js');
 
@@ -138,7 +138,7 @@ function createVectorCanvasRenderer(opts) {
   var drawCount = 0;
   var routeColorIdx = 0;
 
-  function render(ctx, vm, nowMs, forceRedraw) {
+  function render(ctx, vm, nowMs, forceRedraw, renderSize) {
     if (!ctx || !vm || vm.phase === 'IDLE' || vm.watchStyle === 'ARROW_MINIMAL') {
       return { drawn: false, mode: 'SKIPPED', drawCount: drawCount };
     }
@@ -151,11 +151,19 @@ function createVectorCanvasRenderer(opts) {
     var box = vm.layout && vm.layout.canvasBox
       ? vm.layout.canvasBox
       : { x: 0, y: 0, w: 300, h: 220 };
-    var w = box.w > 0 ? box.w : 300;
-    var h = box.h > 0 ? box.h : 220;
+    var srcW = box.w > 0 ? box.w : 300;
+    var srcH = box.h > 0 ? box.h : 220;
+    var w = renderSize && typeof renderSize.w === 'number' && renderSize.w > 0 ? renderSize.w : srcW;
+    var h = renderSize && typeof renderSize.h === 'number' && renderSize.h > 0 ? renderSize.h : srcH;
+    var srcCx = box.x + srcW / 2;
+    var srcCy = box.y + srcH / 2;
+    var srcHalf = (srcW < srcH ? srcW : srcH) / 2;
+    var dstHalf = (w < h ? w : h) / 2;
+    var scale = srcHalf > 0 ? dstHalf / srcHalf : 1;
+
     var cx = Math.round(w / 2);
     var cy = Math.round(h / 2);
-    var halfMin = Math.round((w < h ? w : h) / 2);
+    var halfMin = Math.round(dstHalf);
     var rot = normalizeDeg(vm.rotationDeg);
     var cosA = COS_LUT[rot];
     var sinA = SIN_LUT[rot];
@@ -184,7 +192,7 @@ function createVectorCanvasRenderer(opts) {
       return { drawn: true, mode: 'FALLBACK_CHEVRON', drawCount: drawCount };
     }
 
-    // 1. Side street segments
+    // 1. Side street segments (isotropically scaled into rendered canvas)
     var sideSegs = scene.sideSegs || [];
     var segCount = sideSegs.length < 40 ? sideSegs.length : 40;
     if (segCount > 0) {
@@ -193,8 +201,8 @@ function createVectorCanvasRenderer(opts) {
       ctx.beginPath();
       for (var s = 0; s < segCount; s += 1) {
         var sg = sideSegs[s];
-        moveRot(ctx, cx, cy, (sg.x1 - box.x) - cx, (sg.y1 - box.y) - cy, cosA, sinA);
-        lineRot(ctx, cx, cy, (sg.x2 - box.x) - cx, (sg.y2 - box.y) - cy, cosA, sinA);
+        moveRot(ctx, cx, cy, (sg.x1 - srcCx) * scale, (sg.y1 - srcCy) * scale, cosA, sinA);
+        lineRot(ctx, cx, cy, (sg.x2 - srcCx) * scale, (sg.y2 - srcCy) * scale, cosA, sinA);
       }
       ctx.stroke();
     }
@@ -203,27 +211,35 @@ function createVectorCanvasRenderer(opts) {
     var ptCount = route.length < MAX_ROUTE_PTS ? route.length : MAX_ROUTE_PTS;
     for (var i = 0; i < ptCount; i += 1) {
       var p = route[i];
-      var rdx = (p.x - box.x) - cx;
-      var rdy = (p.y - box.y) - cy;
+      var rdx = (p.x - srcCx) * scale;
+      var rdy = (p.y - srcCy) * scale;
       scratchX[i] = Math.round(cx + rdx * cosA - rdy * sinA);
       scratchY[i] = Math.round(cy + rdx * sinA + rdy * cosA);
     }
-    ctx.strokeStyle = uiHelpers.getRouteColor(routeColorIdx);
-    ctx.lineWidth = ROUTE_STROKE_PX;
-    ctx.beginPath();
-    ctx.moveTo(scratchX[0], scratchY[0]);
-    for (var j = 1; j < ptCount; j += 1) {
-      ctx.lineTo(scratchX[j], scratchY[j]);
+    var routeColor = uiHelpers.getRouteColor(routeColorIdx);
+    if (ptCount === 1) {
+      ctx.fillStyle = routeColor;
+      ctx.beginPath();
+      ctx.arc(scratchX[0], scratchY[0], 4, 0, 6.2832);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = routeColor;
+      ctx.lineWidth = ROUTE_STROKE_PX;
+      ctx.beginPath();
+      ctx.moveTo(scratchX[0], scratchY[0]);
+      for (var j = 1; j < ptCount; j += 1) {
+        ctx.lineTo(scratchX[j], scratchY[j]);
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
 
     // 3. Speed-cam / hazard POI markers
     var pois = scene.pois || [];
     var poiCount = pois.length < 6 ? pois.length : 6;
     for (var k = 0; k < poiCount; k += 1) {
       var q = pois[k];
-      var qdx = (q.x - box.x) - cx;
-      var qdy = (q.y - box.y) - cy;
+      var qdx = (q.x - srcCx) * scale;
+      var qdy = (q.y - srcCy) * scale;
       ctx.fillStyle = q.camType === 2 ? COLOR_POI_CAM : COLOR_POI_WARN;
       ctx.beginPath();
       ctx.arc(Math.round(cx + qdx * cosA - qdy * sinA), Math.round(cy + qdx * sinA + qdy * cosA), 5, 0, 6.2832);

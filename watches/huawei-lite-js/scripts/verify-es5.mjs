@@ -21,7 +21,7 @@ const ON_INIT_RE = /\bonInit\s*(?::\s*function\s*)?\([^)]*\)\s*\{([^}]{0,1200})\
 const PING_RE = /P2pClient\.ping\s*\(/;
 const INTERVAL_RE = /\bsetInterval\s*\([^,]+,\s*(\d+)\s*\)/g;
 const NEG_MARGIN_RE = /margin(?:-[a-z]+)?\s*:\s*[^;{}]*?(?<=[\s:])-\d*\.?\d/i;
-const ES6_STDLIB_RE = /\b(?:Object\.assign|Array\.from|Number\.isNaN|Number\.isFinite|new\s+Map|new\s+Set|Symbol\s*\(|Promise\b)|\.(?:includes|find|findIndex|padStart|padEnd|startsWith|endsWith)\s*\(/;
+const ES6_STDLIB_RE = /\b(?:Object\.assign|Array\.from|Number\.isNaN|Number\.isFinite|new\s+Map|new\s+Set|Symbol\s*\(|Promise\b|globalThis\b)|\.(?:includes|find|findIndex|padStart|padEnd|startsWith|endsWith)\s*\(/;
 const CROSS_VENDOR_RE = new RegExp(
   'huawei-next-' + 'arkts|@(?:k' + 'it|oh' + 'os)\\.wear' + 'engine|' +
   'xiao' + 'mi-|amaz' + 'fit-|gar' + 'min-|wear' + 'os-',
@@ -82,7 +82,7 @@ function checkJsContent(rel, text, acornBin, fullPath) {
   return errs;
 }
 
-function checkConfigContent(rel, text) {
+function checkConfigContent(rel, text, fullPath) {
   const errs = [];
   const name = path.basename(rel).toLowerCase();
   if (text.includes('480' + '*408')) errs.push(`${rel}: forbidden swapped screenWindow`);
@@ -93,8 +93,24 @@ function checkConfigContent(rel, text) {
     let data;
     try { data = JSON.parse(text); } catch { return [...errs, `${rel}: invalid JSON`]; }
     const api = data?.app?.apiVersion || data?.apiVersion || {};
-    for (const k of ['compatible', 'target']) {
-      if (typeof api[k] === 'number' && api[k] > 6) errs.push(`${rel}: apiVersion.${k}=${api[k]} > 6`);
+    if (api.compatible !== 6) errs.push(`${rel}: apiVersion.compatible must be 6 (got ${api.compatible})`);
+    if (typeof api.target === 'number' && api.target > 6) errs.push(`${rel}: apiVersion.target=${api.target} > 6`);
+    const dt = data?.module?.deviceType;
+    if (!Array.isArray(dt) || !dt.includes('liteWearable')) errs.push(`${rel}: deviceType must include liteWearable`);
+    const sw = data?.module?.distroFilter?.screenWindow?.value;
+    if (!Array.isArray(sw) || sw.length === 0) errs.push(`${rel}: missing distroFilter.screenWindow.value`);
+    const ab0 = data?.module?.abilities?.[0];
+    const actions = ab0?.skills?.[0]?.actions || [];
+    if (!actions.includes('action.system.home')) errs.push(`${rel}: abilities[0] missing launcher home skill`);
+    if (fullPath && ab0?.icon === '$media:icon') {
+      const iconPath = path.join(path.dirname(fullPath), 'resources', 'base', 'media', 'icon.png');
+      if (!fs.existsSync(iconPath)) errs.push(`${rel}: missing $media:icon resource ${iconPath}`);
+      else {
+        const hdr = fs.readFileSync(iconPath).subarray(0, 8);
+        if (!hdr.equals(Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))) {
+          errs.push(`${rel}: invalid PNG signature in $media:icon`);
+        }
+      }
     }
   }
   return errs;
@@ -114,8 +130,9 @@ function runSelfTestNegatives(acornBin) {
     { name: 'send_file', errs: checkJsContent('shared/bad.js', 'P2pClient.sendFile("a");\n', acornBin, null) },
     { name: 'ping_in_oninit', errs: checkJsContent('shared/bad.js', 'var x = { onInit: function () { P2pClient.ping(); } };\n', acornBin, null) },
     { name: 'interval_100ms', errs: checkJsContent('shared/bad.js', 'setInterval(tick, 100);\n', acornBin, null) },
-    { name: 'swapped_window', errs: checkConfigContent('targets/entry-rect/src/main/config.json', '{"screenWindow":["' + '480*408' + '"]}') },
-    { name: 'deveco6_token', errs: checkConfigContent('build-profile.json5', '{"' + 'compile' + 'SdkVersion":"6.0.0"}') },
+    { name: 'swapped_window', errs: checkConfigContent('targets/entry-rect/src/main/config.json', '{"screenWindow":["' + '480*408' + '"]}', null) },
+    { name: 'api_ver_7', errs: checkConfigContent('targets/entry-rect/src/main/config.json', '{"app":{"apiVersion":{"compatible":7,"target":7}}}', null) },
+    { name: 'deveco6_token', errs: checkConfigContent('build-profile.json5', '{"' + 'compile' + 'SdkVersion":"6.0.0"}', null) },
     { name: 'neg_margin_css', errs: checkUiContent('targets/entry-rect/index.css', '.a { margin-top: -6px; }\n') },
     { name: 'cross_vendor', errs: checkJsContent('shared/bad.js', '// @' + 'kit.wear' + 'engine\nvar a = 1;\n', acornBin, null) },
   ];
@@ -151,7 +168,7 @@ function main(argv) {
     } else if (ext === '.hml' || ext === '.css') {
       errors.push(...checkUiContent(rel, text));
     } else if (base === 'config.json' || base === 'build-profile.json5' || base === 'app.json5') {
-      errors.push(...checkConfigContent(rel, text));
+      errors.push(...checkConfigContent(rel, text, full));
     }
   }
   if (errors.length > 0) {
