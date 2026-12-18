@@ -1,0 +1,41 @@
+{
+  "app": {
+    "signingConfigs": [],
+    "products": [
+      {
+        "name": "default",
+        "apiVersion": {
+          "compatible": 6,
+          "target": 6,
+          "releaseType": "Release"
+        }
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry-rect",
+      "srcPath": "./targets/entry-rect",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "entry-round",
+      "srcPath": "./targets/entry-round",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

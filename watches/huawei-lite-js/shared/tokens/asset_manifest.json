@@ -1,0 +1,273 @@
+{
+  "schema_version": "1.0.0",
+  "total_icons": 22,
+  "nav_buckets_px": [
+    144,
+    128,
+    76
+  ],
+  "alert_px": 48,
+  "vn_bitmap_font": {
+    "families": [
+      "Be Vietnam Pro",
+      "Noto Sans"
+    ],
+    "license": "OFL-1.1",
+    "glyph_count": 134,
+    "min_ram_kb": 256
+  },
+  "assets": [
+    {
+      "id": "nav_00_none",
+      "kind": "maneuver",
+      "maneuver_id": 0,
+      "svg_file": "icons-svg/nav_00_none.svg",
+      "svg_path": "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_01_straight",
+      "kind": "maneuver",
+      "maneuver_id": 1,
+      "svg_file": "icons-svg/nav_01_straight.svg",
+      "svg_path": "M12 20V5M6 11l6-6 6 6",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_02_slight_left",
+      "kind": "maneuver",
+      "maneuver_id": 2,
+      "svg_file": "icons-svg/nav_02_slight_left.svg",
+      "svg_path": "M14 20v-7L7 6M7 12V6h6",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_03_left",
+      "kind": "maneuver",
+      "maneuver_id": 3,
+      "svg_file": "icons-svg/nav_03_left.svg",
+      "svg_path": "M16 20v-9H6M10 7l-4 4 4 4",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_04_sharp_left",
+      "kind": "maneuver",
+      "maneuver_id": 4,
+      "svg_file": "icons-svg/nav_04_sharp_left.svg",
+      "svg_path": "M16 20V9L6 16M6 10v6h6",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_05_slight_right",
+      "kind": "maneuver",
+      "maneuver_id": 5,
+      "svg_file": "icons-svg/nav_05_slight_right.svg",
+      "svg_path": "M10 20v-7l7-7M11 6h6v6",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_06_right",
+      "kind": "maneuver",
+      "maneuver_id": 6,
+      "svg_file": "icons-svg/nav_06_right.svg",
+      "svg_path": "M8 20v-9h10M14 7l4 4-4 4",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_07_sharp_right",
+      "kind": "maneuver",
+      "maneuver_id": 7,
+      "svg_file": "icons-svg/nav_07_sharp_right.svg",
+      "svg_path": "M8 20V9l10 7M12 16h6v-6",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_08_uturn_left",
+      "kind": "maneuver",
+      "maneuver_id": 8,
+      "svg_file": "icons-svg/nav_08_uturn_left.svg",
+      "svg_path": "M16 20V9a4 4 0 0 0-8 0v8M5 14l3 3 3-3",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_09_uturn_right",
+      "kind": "maneuver",
+      "maneuver_id": 9,
+      "svg_file": "icons-svg/nav_09_uturn_right.svg",
+      "svg_path": "M8 20V9a4 4 0 0 1 8 0v8M13 14l3 3 3-3",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_10_roundabout",
+      "kind": "maneuver",
+      "maneuver_id": 10,
+      "svg_file": "icons-svg/nav_10_roundabout.svg",
+      "svg_path": "M12 20v-4a4 4 0 1 1 4-4h3M16 9l3 3-3 3",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_11_keep_left",
+      "kind": "maneuver",
+      "maneuver_id": 11,
+      "svg_file": "icons-svg/nav_11_keep_left.svg",
+      "svg_path": "M14 20v-8L8 6M8 11V6h5",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_12_keep_right",
+      "kind": "maneuver",
+      "maneuver_id": 12,
+      "svg_file": "icons-svg/nav_12_keep_right.svg",
+      "svg_path": "M10 20v-8l6-6M11 6h5v5",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_13_merge",
+      "kind": "maneuver",
+      "maneuver_id": 13,
+      "svg_file": "icons-svg/nav_13_merge.svg",
+      "svg_path": "M7 20l5-6V5M17 20l-5-6M9 8l3-3 3 3",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_14_arrive",
+      "kind": "maneuver",
+      "maneuver_id": 14,
+      "svg_file": "icons-svg/nav_14_arrive.svg",
+      "svg_path": "M12 21s6-6.2 6-11a6 6 0 1 0-12 0c0 4.8 6 11 6 11z",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "nav_15_walk_last_mile",
+      "kind": "maneuver",
+      "maneuver_id": 15,
+      "svg_file": "icons-svg/nav_15_walk_last_mile.svg",
+      "svg_path": "M13 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4M9 20l2-6 3 2v4",
+      "png_sizes": [
+        144,
+        128,
+        76
+      ]
+    },
+    {
+      "id": "alert_speed_cam",
+      "kind": "alert",
+      "wire_ref": "cam_type=1",
+      "svg_file": "icons-svg/alert_speed_cam.svg",
+      "svg_path": "M4 8h16v10H4zM12 10a3 3 0 1 0 0 6 3 3 0 0 0 0-6",
+      "png_sizes": [
+        48
+      ]
+    },
+    {
+      "id": "alert_red_light_cam",
+      "kind": "alert",
+      "wire_ref": "cam_type=2",
+      "svg_file": "icons-svg/alert_red_light_cam.svg",
+      "svg_path": "M9 3h6v18H9zM12 7a1.5 1.5 0 1 0 0 3",
+      "png_sizes": [
+        48
+      ]
+    },
+    {
+      "id": "alert_lane_no_turn",
+      "kind": "alert",
+      "wire_ref": "cam_type=3",
+      "svg_file": "icons-svg/alert_lane_no_turn.svg",
+      "svg_path": "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M6 6l12 12",
+      "png_sizes": [
+        48
+      ]
+    },
+    {
+      "id": "alert_police_zone",
+      "kind": "alert",
+      "wire_ref": "cam_type=4",
+      "svg_file": "icons-svg/alert_police_zone.svg",
+      "svg_path": "M12 3l7 4v5c0 5-3 8-7 9-4-1-7-4-7-9V7l7-4z",
+      "png_sizes": [
+        48
+      ]
+    },
+    {
+      "id": "alert_residential_zone",
+      "kind": "alert",
+      "wire_ref": "zone_flags.b0",
+      "svg_file": "icons-svg/alert_residential_zone.svg",
+      "svg_path": "M3 12l9-7 9 7v8H3z",
+      "png_sizes": [
+        48
+      ]
+    },
+    {
+      "id": "alert_parking_ban",
+      "kind": "alert",
+      "wire_ref": "zone_flags.b4_b5",
+      "svg_file": "icons-svg/alert_parking_ban.svg",
+      "svg_path": "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M9 16V8h4a2.5 2.5 0 0 1 0 5H9",
+      "png_sizes": [
+        48
+      ]
+    }
+  ]
+}

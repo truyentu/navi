@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES5",
+    "lib": ["ES5"],
+    "module": "CommonJS",
+    "strict": true,
+    "noEmitHelpers": true,
+    "importHelpers": false,
+    "downlevelIteration": false,
+    "removeComments": true,
+    "noImplicitAny": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "rootDir": "src",
+    "outDir": "../huawei-lite-js/shared/generated",
+    "newLine": "lf",
+    "esModuleInterop": false,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.ts"]
+}

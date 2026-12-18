@@ -1,0 +1,78 @@
+{
+  "app": {
+    "bundleName": "vn.navi.watch.lite",
+    "vendor": "navi2",
+    "version": {
+      "code": 1000000,
+      "name": "1.0.0"
+    },
+    "apiVersion": {
+      "compatible": 6,
+      "target": 6,
+      "releaseType": "Release"
+    }
+  },
+  "deviceConfig": {
+    "liteWearable": {}
+  },
+  "module": {
+    "package": "vn.navi.watch.lite.round",
+    "name": ".NaviLiteRoundApp",
+    "deviceType": [
+      "liteWearable"
+    ],
+    "distro": {
+      "deliveryWithInstall": true,
+      "moduleName": "entry-round",
+      "moduleType": "entry",
+      "installationFree": false
+    },
+    "distroFilter": {
+      "screenShape": {
+        "policy": "include",
+        "value": [
+          "circle"
+        ]
+      },
+      "screenWindow": {
+        "policy": "include",
+        "value": [
+          "466*466"
+        ]
+      }
+    },
+    "abilities": [
+      {
+        "name": "default",
+        "srcLanguage": "js",
+        "type": "page",
+        "launchType": "standard",
+        "visible": true,
+        "icon": "$media:icon",
+        "label": "Navi2",
+        "skills": [
+          {
+            "entities": [
+              "entity.system.home"
+            ],
+            "actions": [
+              "action.system.home"
+            ]
+          }
+        ]
+      }
+    ],
+    "js": [
+      {
+        "pages": [
+          "pages/index/index"
+        ],
+        "name": "default",
+        "window": {
+          "designWidth": 466,
+          "autoDesignWidth": false
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "navi2-huawei-lite-js",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Navi2 Huawei Lite Wearable FA Model ES5.1 app (Anchor Watch Fit 5 408*480 + Round 466*466 frame)",
+  "scripts": {
+    "sync-tokens": "node scripts/sync-tokens.mjs",
+    "verify:es5": "node scripts/verify-es5.mjs",
+    "build:bundles": "node scripts/package-targets.mjs",
+    "test": "node scripts/package-targets.mjs && node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "acorn": "^8.14.0"
+  }
+}
