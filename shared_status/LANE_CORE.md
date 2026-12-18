@@ -1,0 +1,23 @@
+# LANE_CORE Status — Wave 1 (Updated: 2026-12-18)
+
+- **Branch / Head:** `lane/core-rust` @ `6470a35` (tách từ `contracts-v1.0.0` @ `f7acb7e`; `M1-C1.1` @ `5452254`, `M1-C1.2` @ `6470a35`)
+- **Gate Result:** `python scripts/gate_local.py --strict --lane=AG-2` → **PASS** (`9/9` checks, `0 violation(s)`)
+- **License & Lint Gates:**
+  - `cargo test --manifest-path core-rust/Cargo.toml -p uwp-codec-scheduler -j 4` → **PASS** (`15/15` tests: `7/7` valid & `9/9` invalid `.bin` fixtures + domain bounds + 3 Anchor profiles + 3-Tier TX + Haptic Matrix + Idle Silence + 2 bài soak 4h `14.400` nhịp trên cả 3 Anchor)
+  - `cargo clippy --manifest-path core-rust/Cargo.toml -p uwp-codec-scheduler --all-targets -j 4` → **PASS** (`0` warning, `unsafe_code = "forbid"`)
+  - `cargo deny --manifest-path core-rust/Cargo.toml check licenses` → **PASS** (`licenses ok`, allowlist `MIT / Apache-2.0 / Unicode-3.0`, `0` AGPL/GPL/NONE)
+  - `python tests/golden-traces/replay_runner.py --all --profiles profiles/` → **PASS** (`15/15`)
+- **R3 Cross-Review:**
+  - `brand-spec-reviewer`: **APPROVED** (0 Blocker, 0 Major, 0 Minor sau vòng soát lại)
+  - `brand-code-reviewer`: **APPROVED** (0 Blocker, 0 Major, 0 Minor sau vòng soát lại)
+  - Trạng thái R3: Sẵn sàng trình chủ dự án duyệt merge theo quy chế `AGENTS.md` §3.
+- **Completed Units:**
+  - [x] `M1-C1.1` (`R3`, `5452254`): Tạo `core-rust/{Cargo.toml,deny.toml}` và 3 Anchor profiles bất biến `profiles/{xiaomi/band9.json,xiaomi/band9pro.json,huawei/fit5.json}` hợp lệ 100% `device_profile.schema.json` & PASS `15/15` Golden Trace Replay.
+  - [x] `M1-C1.2` (`R3`, `6470a35`): Implement `core-rust/uwp-codec-scheduler/` (`M05`: CRC-8/CCITT, `0x01..0x06`, `DeviceProfile` validator chặn JSON `null` & `"480*408"`, `TxScheduler` 3-Tier Latest-Only Single-In-Flight đọc `force_unlock_ms` & `max_vector_pts` từ profile, `HapticController` cooldown `≥ 15s` + presets + call mute, Zero-Spam Idle Silence, `Detach ≠ End Trip`; 0 `if model == "..."`, mọi `.rs ≤ 387L < 400L`).
+- **In Progress / Blockers:**
+  - [ ] `M1-C2` (`R3`): `M02 nav-engine`, `M03 gnss-fusion`, `M04 speedcam-engine` (chưa bắt đầu — kế tiếp sau `M1-C1`).
+  - [ ] `M1-C3` (`R3`): `M06 map-packer` & `M07 ble-v2-cleanroom`.
+  - [ ] `M1-C4` (`R2`): `M08 uniffi-sdk-producer` & `CORE_SDK_SHA256.txt`.
+  - Ghi chú tích hợp cho `M1-C2`/`M1-C4`: đặt bộ debounce `≥ 350ms` cho `0x02` Event Burst P0 ở tầng sinh sự kiện trước khi gọi `TxScheduler::enqueue`.
+- **Contract Change Requests (`CR`):** None
+- **Out-of-Scope Debt Spotted:** None (gợi ý lưu ý: môi trường Windows `x86_64-pc-windows-gnu` cần bản prebuilt `cargo-deny` do `zstd-sys` lỗi `ar` khi build từ source; đã cài bản release `cargo-deny 0.22.3`).
