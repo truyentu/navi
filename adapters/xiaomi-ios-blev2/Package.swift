@@ -12,6 +12,7 @@ let package = Package(
             name: "XiaomiIosBleV2",
             path: ".",
             sources: [
+                "BleV2Types.swift",
                 "CoreBluetoothCentralClient.swift",
                 "BleV2Transport.swift",
                 "MiFitnessSqlitePicker.swift",
