@@ -1,0 +1,15 @@
+# navi2 Shared Rust Core SDK (M08) — Honest SHA-256 Checksum Manifest
+# host_triple=x86_64-pc-windows-gnu profile=release uniffi=0.33.0
+# udl_contract=contracts/uniffi/navi_core.udl sha256=cfe68d8b1656eb90a5e62908f71aeb33bb7a5eb0cb6ab253bbd514b19062965d
+# target.host=BUILT
+# target.bindings_swift=BUILT
+# target.bindings_kotlin=BUILT
+# target.ios_xcframework=PENDING_CI_MACOS15 (missing: macOS/darwin, xcodebuild, aarch64-apple-ios, aarch64-apple-ios-sim)
+# target.android_aar=PENDING_ANDROID_NDK (missing: cargo-ndk, ANDROID_NDK_HOME, kotlinc, JDK(java), JNA_JAR, aarch64-linux-android, armv7-linux-androideabi)
+cfe68d8b1656eb90a5e62908f71aeb33bb7a5eb0cb6ab253bbd514b19062965d  contracts/uniffi/navi_core.udl
+6f33a17e68b091e8216e1b2e55ad81ea596448e2dd77d3fc655292edcfef8071  core-rust/dist/bindings/kotlin/uniffi/navi_core/navi_core.kt
+db2eca16b47685319d78ee32078021648e3824be04c6c1548d6e4986be293523  core-rust/dist/bindings/swift/navi_core.swift
+0868d2305387843c4966a83e0113f61ee6389b2c9d4862d6721c8061e9a8af73  core-rust/dist/bindings/swift/navi_coreFFI.h
+0765f3c65a4dcb636c6d69668815d16b7cb02f567bc1d1a253ae778f8cee3154  core-rust/dist/bindings/swift/navi_coreFFI.modulemap
+0691ca5cb063efb8828cf9ef9223432a0e1f40f11a8447b996237c4e3b636032  core-rust/dist/host/libnavi_core.a
+915a64ae067ffc9f9f49bf5dc30087c9a1de48dd9fc21426604b617fe56ba610  core-rust/dist/host/navi_core.dll
