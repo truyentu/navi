@@ -57,6 +57,40 @@ final class HuaweiBridgeAndJournalHardeningTests: XCTestCase {
         XCTAssertEqual(Set(source.ackedSeqs), Set([1, 2, 3, 4, 5]))
     }
 
+    func testSessionBridgeAcksDroppedOversizedFrameAndEnforcesCooldownOnOutOfOrderTimestamp() throws {
+        let sdk = SyncHuaweiSdkMock()
+        let bridge = WearEngineBridge(sdkClient: sdk, maxBase64Chars: 1_024)
+        let monitor = BgHealthMonitor(physicalMemoryBytes: 4_000_000_000)
+        let source = TrackingHuaweiTxSource()
+        let sessionBridge = HuaweiUwpSessionBridge(coreSession: source, wearBridge: bridge, healthMonitor: monitor)
+
+        // 1) Oversized frame throws payloadTooLarge, STILL ACKs seq, and rolls back cooldown timestamp
+        let oversized = TxPacket(priority: .p2PreemptibleMap, seq: 10, wireBytes: Data(repeating: 0x7F, count: 800))
+        let validP1 = TxPacket(priority: .p1LatestTelemetry, seq: 11, wireBytes: Data([0xA1, 0x02, 11, 0, 1]))
+        let staleTsP1 = TxPacket(priority: .p1LatestTelemetry, seq: 12, wireBytes: Data([0xA1, 0x02, 12, 0, 2]))
+        source.queue = [oversized, validP1, staleTsP1]
+
+        XCTAssertThrowsError(try sessionBridge.pumpNextFrame(nowMs: 1_000)) { err in
+            guard case .payloadTooLarge? = err as? WearEngineBridgeError else {
+                return XCTFail("Expected payloadTooLarge, got \(err)")
+            }
+        }
+        XCTAssertTrue(source.ackedSeqs.contains(10), "Dropped oversized frame must still be ACKed in coreSession")
+
+        // Cooldown was rolled back on throw -> immediate next pump at 1_100 sends seq 11
+        XCTAssertNotNil(try sessionBridge.pumpNextFrame(nowMs: 1_100))
+        XCTAssertEqual(sdk.sentPayloads.count, 1)
+
+        // 2) Out-of-order earlier timestamp (1_050 < 1_100) MUST remain within cooldown (NOT bypass rate limit)
+        XCTAssertNil(try sessionBridge.pumpNextFrame(nowMs: 1_050), "Out-of-order timestamp < lastPumpMs must stay in cooldown")
+        XCTAssertEqual(sdk.sentPayloads.count, 1)
+
+        // Once monotonic clock passes cooldown (2_100), deferred seq 12 drains cleanly
+        XCTAssertNotNil(try sessionBridge.pumpNextFrame(nowMs: 2_100))
+        XCTAssertEqual(sdk.sentPayloads.count, 2)
+        XCTAssertEqual(Set(source.ackedSeqs), Set([10, 11, 12]))
+    }
+
     func testSessionBridgeRecordsPeerHeartbeatOnSendSuccessAndWatchReceive() throws {
         var fakeNowMs: UInt64 = 1_000
         let sdk = SyncHuaweiSdkMock()

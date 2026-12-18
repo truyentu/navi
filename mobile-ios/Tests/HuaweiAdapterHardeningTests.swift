@@ -12,23 +12,18 @@ private final class ConcurrentMockWearEngineSdk: WearEngineSdkClientProtocol {
     private let callbackQueue = DispatchQueue(label: "test.huawei.sdk.cb", attributes: .concurrent)
     private let callbackGroup = DispatchGroup()
     var onReceivePeerMessage: ((Data) -> Void)?
-    var nextPingCode = WearEngineSdkErrorCode.success.rawValue
+    private var _nextPingCode = WearEngineSdkErrorCode.success.rawValue
+    var nextPingCode: Int { get { lock.withLock { _nextPingCode } } set { lock.withLock { _nextPingCode = newValue } } }
     var nextSendCode = WearEngineSdkErrorCode.messageSendSuccess.rawValue
-    var asyncMode = false
-    var holdSendCompletions = false
+    var asyncMode = false, holdSendCompletions = false
 
-    private var _activeCalls = 0
-    private var _maxConcurrentCalls = 0
-    private var _sentPayloads: [Data] = []
-    private var _pendingCompletions: [(Int) -> Void] = []
+    private var _activeCalls = 0, _maxConcurrentCalls = 0
+    private var _sentPayloads: [Data] = [], _pendingCompletions: [(Int) -> Void] = []
 
-    var maxConcurrentCalls: Int { lock.lock(); defer { lock.unlock() }; return _maxConcurrentCalls }
-    var sentPayloads: [Data] { lock.lock(); defer { lock.unlock() }; return _sentPayloads }
+    var maxConcurrentCalls: Int { lock.withLock { _maxConcurrentCalls } }
+    var sentPayloads: [Data] { lock.withLock { _sentPayloads } }
 
-    func pingPeer(completion: @escaping (Int) -> Void) {
-        let code = lock.withLock { nextPingCode }
-        completion(code)
-    }
+    func pingPeer(completion: @escaping (Int) -> Void) { completion(nextPingCode) }
 
     func sendP2pMessage(_ base64Utf8: Data, completion: @escaping (Int) -> Void) {
         let (isAsync, isHeld, code) = lock.withLock { () -> (Bool, Bool, Int) in
@@ -85,28 +80,50 @@ private final class MockHuaweiUwpTxSource: HuaweiUwpTxSourceProtocol {
 
 final class HuaweiAdapterHardeningTests: XCTestCase {
     func testDrainedPendingSlotUsesMonotonicDrainTimeNotOldEnqueuedTimestamp() throws {
+        // 1) Matching clock domain
         var fakeNowMs: UInt64 = 1_000
         let sdk = ConcurrentMockWearEngineSdk()
         sdk.holdSendCompletions = true
         let bridge = WearEngineBridge(sdkClient: sdk, forceUnlockMs: 2_000, nowMsProvider: { fakeNowMs })
-
         let f1 = try encodeUwpFrame(frame: UwpFrame(msgType: 0x02, seq: 1, flags: 1, payload: Data([1, 2, 3])))
         let f2 = try encodeUwpFrame(frame: UwpFrame(msgType: 0x02, seq: 2, flags: 1, payload: Data([4, 5, 6])))
 
         _ = try bridge.sendUwpFrame(f1, nowMs: 1_000)
-        // Frame 2 is queued early (1_050 ms), while Frame 1 takes 1_900 ms to finish at 2_900 ms
         fakeNowMs = 1_050
         _ = try bridge.sendUwpFrame(f2, nowMs: fakeNowMs)
-
         fakeNowMs = 2_900
         sdk.completeNextSend(code: WearEngineSdkErrorCode.messageSendSuccess.rawValue)
         XCTAssertTrue(bridge.isTransferring)
-        // At 3_050 ms: 2_000 ms after enqueuedAtMs (1_050) but only 150 ms after drain (2_900) -> NO false positive
         XCTAssertNil(bridge.evaluateWatchdog(nowMs: 3_050), "Drained Frame 2 must not falsely trip watchdog using old enqueuedAtMs")
         XCTAssertNil(bridge.evaluateWatchdog(nowMs: 4_899))
+        XCTAssertEqual(bridge.evaluateWatchdog(nowMs: 4_900), .updatingStuck(stalledMs: 2_000))
 
-        let stuck = bridge.evaluateWatchdog(nowMs: 4_900)
-        XCTAssertEqual(stuck, .updatingStuck(stalledMs: 2_000))
+        // 2) Cross-domain resilience: caller passes epoch ms (>> uptime) while nowMsProvider is small monotonic uptime
+        var monoUptime: UInt64 = 500_000
+        let sdkEpoch = ConcurrentMockWearEngineSdk()
+        sdkEpoch.holdSendCompletions = true
+        let epochBridge = WearEngineBridge(sdkClient: sdkEpoch, forceUnlockMs: 2_000, nowMsProvider: { monoUptime })
+        let baseEpoch: UInt64 = 1_797_000_000_000
+        _ = try epochBridge.sendUwpFrame(f1, nowMs: baseEpoch)
+        monoUptime = 500_050
+        _ = try epochBridge.sendUwpFrame(f2, nowMs: baseEpoch + 50)
+        monoUptime = 501_900
+        sdkEpoch.completeNextSend(code: WearEngineSdkErrorCode.messageSendSuccess.rawValue)
+        XCTAssertNil(epochBridge.evaluateWatchdog(nowMs: baseEpoch + 2_050), "Epoch caller must not false-positive on stale enqueuedAtMs")
+        XCTAssertEqual(epochBridge.evaluateWatchdog(nowMs: baseEpoch + 3_900), .updatingStuck(stalledMs: 2_000))
+
+        // 3) Cross-domain resilience: caller passes small synthetic ms (<< uptime) -> watchdog must NOT go blind
+        var largeUptime: UInt64 = 500_000_000
+        let sdkSmall = ConcurrentMockWearEngineSdk()
+        sdkSmall.holdSendCompletions = true
+        let smallBridge = WearEngineBridge(sdkClient: sdkSmall, forceUnlockMs: 2_000, nowMsProvider: { largeUptime })
+        _ = try smallBridge.sendUwpFrame(f1, nowMs: 1_000)
+        largeUptime = 500_000_050
+        _ = try smallBridge.sendUwpFrame(f2, nowMs: 1_050)
+        largeUptime = 500_000_200
+        sdkSmall.completeNextSend(code: WearEngineSdkErrorCode.messageSendSuccess.rawValue)
+        XCTAssertNil(smallBridge.evaluateWatchdog(nowMs: 3_199))
+        XCTAssertEqual(smallBridge.evaluateWatchdog(nowMs: 3_200), .updatingStuck(stalledMs: 2_000))
     }
 
     func testPingFailureWhileTransferringUnlocksInFlightAndFencesStaleCallback() throws {
@@ -145,15 +162,28 @@ final class HuaweiAdapterHardeningTests: XCTestCase {
         XCTAssertFalse(bridgeA.isTransferring)
         XCTAssertEqual(bridgeA.currentInFlightCount, 0)
 
-        // Phase B: Real watchdog force-unlocks (ts span 6_000 ms >> forceUnlockMs 200 ms) + ping + sends
+        // Phase B: Deterministic watchdog force-unlocks + failing/recovering ping + concurrent sends
+        let clockLock = NSLock()
+        var sharedClockMs: UInt64 = 10_000
+        let nextClock: (UInt64) -> UInt64 = { delta in
+            clockLock.lock(); defer { clockLock.unlock() }; sharedClockMs += delta; return sharedClockMs
+        }
         let sdkB = ConcurrentMockWearEngineSdk()
-        sdkB.asyncMode = true
-        let bridgeB = WearEngineBridge(sdkClient: sdkB, forceUnlockMs: 200)
+        sdkB.holdSendCompletions = true
+        let bridgeB = WearEngineBridge(sdkClient: sdkB, forceUnlockMs: 200, nowMsProvider: {
+            clockLock.lock(); defer { clockLock.unlock() }; return sharedClockMs
+        })
+        // Deterministic stall & stale-callback fence before launching concurrent storm
+        _ = try bridgeB.sendUwpFrame(frame, nowMs: nextClock(10))
+        XCTAssertNotNil(bridgeB.evaluateWatchdog(nowMs: nextClock(300)))
+        sdkB.completeNextSend(code: WearEngineSdkErrorCode.messageSendSuccess.rawValue)
+        sdkB.holdSendCompletions = false; sdkB.asyncMode = true
         DispatchQueue.concurrentPerform(iterations: 120) { i in
-            let ts = UInt64(10_000 + i * 50)
+            let ts = nextClock(60)
             if i % 4 == 0 {
                 _ = bridgeB.evaluateWatchdog(nowMs: ts)
             } else if i % 15 == 0 {
+                sdkB.nextPingCode = (i % 30 == 0) ? WearEngineSdkErrorCode.appSwitchRequired.rawValue : WearEngineSdkErrorCode.success.rawValue
                 bridgeB.ping(nowMs: ts)
             } else {
                 _ = try? bridgeB.sendUwpFrame(frame, isCriticalP0: (i % 9 == 0), nowMs: ts)

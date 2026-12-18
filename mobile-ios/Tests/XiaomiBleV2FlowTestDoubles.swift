@@ -14,6 +14,8 @@ final class PacedAsyncBleCentralClient: BleCentralClientProtocol {
     var syncAckWrites = false
     var backpressureEveryN = 0
     var yieldDuringWrite = false
+    var fireReadySynchronouslyInConnect = false
+    var syncWriteError: Error?
 
     var onDidDiscoverPeripheral: ((UUID, String?, Int) -> Void)?
     var onDidBecomeReady: ((UUID) -> Void)?
@@ -30,13 +32,23 @@ final class PacedAsyncBleCentralClient: BleCentralClientProtocol {
     private var _backpressureHits = 0
 
     var connectedPeripheralId: UUID? { lock.lock(); defer { lock.unlock() }; return _connectedPeripheralId }
-    var canWriteWithoutResponse: Bool { lock.lock(); defer { lock.unlock() }; return _canWrite }
+    var canWriteWithoutResponse: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _canWrite }
+        set { lock.lock(); _canWrite = newValue; lock.unlock() }
+    }
     var writtenChunks: [Data] { lock.lock(); defer { lock.unlock() }; return _writtenChunks }
     var backpressureHits: Int { lock.lock(); defer { lock.unlock() }; return _backpressureHits }
 
     func startScanningForFE95() {}
     func connect(peripheralId: UUID) throws {
-        if !isConnectionAsync { lock.lock(); _connectedPeripheralId = peripheralId; lock.unlock() }
+        if !isConnectionAsync {
+            lock.lock(); _connectedPeripheralId = peripheralId; lock.unlock()
+            return
+        }
+        if fireReadySynchronouslyInConnect {
+            lock.lock(); _connectedPeripheralId = peripheralId; let cb = onDidBecomeReady; lock.unlock()
+            cb?(peripheralId)
+        }
     }
     func cancelPeripheralConnection(peripheralId: UUID) {
         lock.lock(); if _connectedPeripheralId == peripheralId { _connectedPeripheralId = nil }; lock.unlock()
@@ -74,11 +86,14 @@ final class PacedAsyncBleCentralClient: BleCentralClientProtocol {
         _writtenChunks.append(chunk)
         let doSync = syncAckWrites
         let doAsync = autoAckWrites && !syncAckWrites
+        let writeErr = syncWriteError
         let completeCb = onDidCompleteWrite005E
         let readyCb = onReadyToWrite005E
         lock.unlock()
 
-        if doSync {
+        if let writeErr {
+            completeCb?(1, writeErr)
+        } else if doSync {
             completeCb?(1, nil)
         } else if doAsync {
             ackGroup.enter()
@@ -95,8 +110,11 @@ final class StrictNonceBleV2Core: BleV2CoreDelegate {
     private let lock = NSLock()
     private var authenticated = false
     private var txNonce: UInt16 = 0
+    private var _encryptCalls = 0
     var decryptCalls = 0
     var emitTaggedThreeChunkFrame = false
+    var ciphertextOverheadBytes = 0
+    var encryptCalls: Int { lock.lock(); defer { lock.unlock() }; return _encryptCalls }
 
     func bleV2StartAuth(phoneNonce16: Data) throws -> Data { Data([0x01, 0x00]) + phoneNonce16 }
     func bleV2VerifyStep2Candidates(phoneNonce16: Data, watchNonce16: Data, watchHmac32: Data, candidateKeys: [Data]) throws -> BleV2Step2Outcome {
@@ -107,7 +125,10 @@ final class StrictNonceBleV2Core: BleV2CoreDelegate {
         return Data([0x03, UInt8(leastPrivilegeCapability & 0xFF)]) + Data(phoneName.utf8)
     }
     func bleV2EncryptFrame(plaintext: Data) throws -> Data {
-        guard emitTaggedThreeChunkFrame else { return plaintext }
+        lock.lock(); _encryptCalls += 1; lock.unlock()
+        if !emitTaggedThreeChunkFrame {
+            return ciphertextOverheadBytes > 0 ? (plaintext + Data(repeating: 0xEE, count: ciphertextOverheadBytes)) : plaintext
+        }
         lock.lock(); txNonce &+= 1; let nonce = txNonce; lock.unlock()
         let hi = UInt8((nonce >> 8) & 0xFF), lo = UInt8(nonce & 0xFF)
         var out = Data()
