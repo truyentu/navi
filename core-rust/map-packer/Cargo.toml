@@ -1,0 +1,14 @@
+[package]
+name = "map-packer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+miniz_oxide.workspace = true
+thiserror.workspace = true
+uwp-codec-scheduler = { path = "../uwp-codec-scheduler" }
+
+[lints]
+workspace = true

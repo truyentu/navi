@@ -1,0 +1,37 @@
+{
+  "model_id": "huawei.watch_fit5",
+  "vendor": "huawei_lite",
+  "archetype": "RECT",
+  "resolution": [408, 480],
+  "corner_radius_px": 68,
+  "ram_budget_kb": 512,
+  "supported_platforms": ["ios", "android"],
+  "min_map_app_ver": "1.0.0",
+  "artifact_target": "entry-rect",
+  "transport": {
+    "max_msg_bytes": 1024,
+    "force_unlock_ms": 1500,
+    "ack_window": 1,
+    "encoding": "BASE64_WRAP",
+    "base64_max_chars": 1024
+  },
+  "render": {
+    "tier": "VECTOR_CANVAS",
+    "max_vector_pts": 45,
+    "vector_refresh_hz": 1,
+    "long_straight_freeze_m": 800,
+    "supports_landscape_mount": true
+  },
+  "power": {
+    "default_sleep_mode": "AUTO_ECO",
+    "keep_screen_on": true
+  },
+  "haptic": {
+    "driver": "SETTIMEOUT_EMULATION",
+    "cooldown_s": 15
+  },
+  "quirks": {
+    "screen_window": "408*480",
+    "huawei_lite_es5_only": true
+  }
+}
