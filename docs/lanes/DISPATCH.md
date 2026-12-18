@@ -9,14 +9,14 @@
 
 ## Luật chung Đang Áp dụng cho Cả 5 Lane
 1. **Đóng băng `contracts-v1.0.0` (`ADR-006`):** Giữ nguyên `23` file hợp đồng & `31` mã `error_catalog.json` suốt Wave 1; `CR-B1-01`, `CR-B1-02`, `CR-B3-01` gom vào `D-009` (`v1.0.1` / `M2`).
-2. **Thứ tự Merge DAG (`M1-G1.2`):** `lane/backend` (**Nút #1 — SẴN SÀNG MỞ PR**) → `lane/core-rust` → `lane/watches-v1` → `lane/mobile-ios` & `lane/mobile-android`.
+2. **Thứ tự Merge DAG (`M1-G1.2`):** **`[x] lane/backend` (Nút #1 ĐÃ MERGE vào `main`)** → `lane/core-rust` (**Nút #2 kế tiếp**) → `lane/watches-v1` → `lane/mobile-ios` & `lane/mobile-android`.
 
 ---
 
 ## Chỉ thị Riêng Từng Lane
 
-### `AG-1` (`lane/backend` @ `1c2a197` — **HOÀN TẤT `3/3` WAVE 1, ĐANG MERGE NÚT #1 DAG**)
-- **R3 Sign-Off & CR:** Chủ dự án **ĐÃ DUYỆT `M1-B1` (`R3`)**; đã rebase `origin/main` (`1c2a197`), `AG-0` tiến hành kiểm chứng & merge **Nút #1 DAG** vào `main`. Tạm dừng push mới lên `lane/backend` cho tới khi gắn tag `wave-1`.
+### `AG-1` (`lane/backend` @ `1c2a197` — **ĐÃ MERGE NÚT #1 DAG VÀO `main`**)
+- **Trạng thái:** **DONE WAVE 1 (`3/3` units, `9/9` endpoint, `29/29` test PASS trên `main`)**. Nghỉ chờ tag `wave-1` rồi `git rebase wave-1` sang Wave 2 (E2E với Mobile/Core thật).
 
 ### `AG-2` (`lane/core-rust` @ `a9a1995` — Xong `3/4`: `M1-C1..C3` ĐÃ DUYỆT R3, còn `M1-C4`)
 - **R3 Sign-Off:** Chủ dự án **ĐÃ DUYỆT R3 toàn bộ `M1-C1`, `M1-C2` và `M1-C3` (`a9a1995`)**!

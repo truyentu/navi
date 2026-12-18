@@ -7,13 +7,13 @@
 ## Wave 1 — Phát triển Song song trên `contracts-v1.0.0` & `sim-mock/`
 
 ### `AG-1` (`lane/backend` • `M09` — Backend & VN Data)
-- [x] **M1-B1.1 (`R3`):** Viết failing contract tests `backend/tests/test_routing_contract.py` phủ `POST /v1/route` (`200`, `400/ROUTE_NO_PATH`, `429`, `503`), Anti-ZigZag & 3-Tier Anti-442 *(R3 APPROVED @ `origin/lane/backend` `d32a2e0`, chờ merge DAG `M1-G1.2`)*.
-- [x] **M1-B1.2 (`R3`):** Implement `backend/routing/{app.py,valhalla_client.py,anti_zigzag.py,anti_442.py}` (`≤ 300L`) tái sử dụng bản vá `Valhalla-VN 3.9.2` từ `M0-U2`; dựng `backend/docker/docker-compose.yml` *(R3 APPROVED @ `d32a2e0`, `CR-B1-01/02` xử lý theo `ADR-006`)*.
-- [x] **M1-B1.3 (`R3`):** Chạy 50 tuyến VN (`0` `442`, `0` lọt cao tốc) + `pytest backend/tests/test_routing_contract.py -v` (`13/13`) + `gate_local --strict --lane=AG-1` + R3 review & chủ dự án duyệt checkpoint R3 *(mở khóa `M1-B2..B3`)*.
-- [ ] **M1-B2.1 (`R2`):** Viết failing tests `backend/tests/test_search_and_ratelimit.py` (`đ→d`, hẻm nhiều xuyệt, `include_legacy_63`, rate-limit CGNAT-safe theo `X-Device-Token`).
-- [ ] **M1-B2.2 (`R2`):** Implement `backend/search/{meili_client.py,vn_normalizer.py,router.py}`, `backend/api/rate_limit.py`, `backend/tiles/martin.yaml`; xác nhận `P95 < 120 ms` & `0` lưu geocoding Google Maps.
-- [ ] **M1-B3.1 (`R2`):** Viết `backend/db/schema.sql` (`≤ 200L`) & implement 7 endpoint còn lại của `openapi-v1.yaml` (`/v1/packs/manifest`, `/v1/auth/{trial,refresh}`, `/v1/entitlements`, `/v1/pins`, `/v1/speedcams/delta`, `/v1/config/device-overrides` ký Ed25519).
-- [ ] **M1-B3.2 (`R2`):** Chạy `pytest backend/tests/ -v` (9/9 endpoint PASS) + `gate_local --strict --lane=AG-1` + cập nhật `shared_status/LANE_BACKEND.md` → mở PR Wave 1.
+- [x] **M1-B1.1 (`R3`):** Viết failing contract tests `backend/tests/test_routing_contract.py` phủ `POST /v1/route` (`200`, `400/ROUTE_NO_PATH`, `429`, `503`), Anti-ZigZag & 3-Tier Anti-442 *(MERGED vào `main` Nút #1 DAG @ `1c2a197`)*.
+- [x] **M1-B1.2 (`R3`):** Implement `backend/routing/{app.py,valhalla_client.py,anti_zigzag.py,anti_442.py}` (`≤ 300L`) tái sử dụng bản vá `Valhalla-VN 3.9.2` từ `M0-U2`; dựng `backend/docker/docker-compose.yml` *(MERGED vào `main`, `CR-B1-01/02` theo `ADR-006`)*.
+- [x] **M1-B1.3 (`R3`):** Chạy 50 tuyến VN (`0` `442`, `0` lọt cao tốc) + `pytest backend/tests/test_routing_contract.py -v` (`13/13`) + `gate_local --strict --lane=AG-1` + R3 review & chủ dự án duyệt *(MERGED vào `main`)*.
+- [x] **M1-B2.1 (`R2`):** Viết failing tests `backend/tests/test_search_and_ratelimit.py` (`đ→d`, hẻm nhiều xuyệt, `include_legacy_63`, rate-limit CGNAT-safe theo `X-Device-Token`) *(MERGED vào `main`)*.
+- [x] **M1-B2.2 (`R2`):** Implement `backend/search/{meili_client.py,vn_normalizer.py,router.py}`, `backend/api/rate_limit.py`, `backend/tiles/martin.yaml`; xác nhận `P95 = 24.8 ms < 120 ms` & `0` lưu geocoding Google Maps *(MERGED vào `main`)*.
+- [x] **M1-B3.1 (`R2`):** Viết `backend/db/schema.sql` (`76L ≤ 200L`) & implement 7 endpoint còn lại của `openapi-v1.yaml` (`/v1/packs/manifest`, `/v1/auth/{trial,refresh}`, `/v1/entitlements`, `/v1/pins`, `/v1/speedcams/delta`, `/v1/config/device-overrides` ký Ed25519) *(MERGED vào `main`)*.
+- [x] **M1-B3.2 (`R2`):** Chạy `pytest backend/tests/ -v` (**29/29 PASS**, 9/9 endpoint) + `gate_local --strict --lane=AG-0` (**9/9 PASS**) → **MERGED Nút #1 DAG vào `main`**.
 
 ### `AG-2` (`lane/core-rust` • `M02..M08` + `profiles/` — Shared Rust Core)
 - [x] **M1-C1.1 (`R3`):** Tạo `core-rust/{Cargo.toml,deny.toml}` (cấm AGPL/GPL) và 3 file bất biến `profiles/xiaomi/{band9.json,band9pro.json}`, `profiles/huawei/fit5.json` hợp lệ 100% `contracts/profiles/device_profile.schema.json` *(R3 APPROVED @ `origin/lane/core-rust` `5452254..43ad4a6`, chờ merge DAG)*.
@@ -54,7 +54,7 @@
 ## Wave 2 — Hợp nhất DAG (`AG-0`), Chuyển Sang SDK Thật & Bench Phần cứng `PoC-H1/H2`
 
 - [x] **M1-G1.1 (`R2` • `AG-0`):** Thêm `.github/workflows/ios-build.yml` (`macos-15`, `dc5fa48`, Run `50296321908` PASS → đóng `D-006`); đóng `CR-AG5-001` (`d6dedef`, Run `50314337114` PASS); ban hành [ADR-006](../../decisions/ADR-006-wave1-contracts-freeze-and-v101-cr-deferral.md) chốt giữ đóng băng `contracts-v1.0.0` suốt Wave 1 (`CR-B1-01/02/B3-01` → `D-009`), dựng [DISPATCH.md](../../lanes/DISPATCH.md) + runbook Wave 2, & ghi nhận duyệt checkpoint R3 (`M1-B1`, `M1-C1..C3`, `M1-W1`).
-- [ ] **M1-G1.2 (`R2` • `AG-0`):** Merge Wave 1 PR theo đúng thứ tự DAG: `lane/backend` → `lane/core-rust` (`CORE_SDK_SHA256.txt`) → `lane/watches-v1` (`WATCH_ARTIFACTS_SHA256.txt`) → `lane/mobile-ios` & `lane/mobile-android`; tag `wave-1` để 5 worktree `git rebase wave-1`.
+- [ ] **M1-G1.2 (`R2` • `AG-0`):** Merge Wave 1 PR theo đúng thứ tự DAG: **`[x] lane/backend` (Nút #1 MERGED)** → `lane/core-rust` (`CORE_SDK_SHA256.txt`) → `lane/watches-v1` (`WATCH_ARTIFACTS_SHA256.txt`) → `lane/mobile-ios` & `lane/mobile-android`; tag `wave-1` để 5 worktree `git rebase wave-1`.
 - [ ] **M1-G1.3 (`R2` • `AG-3` + `AG-4`):** Thay `SwiftStub`/`KotlinStub` bằng `NaviCore.xcframework` & `navi-core.aar` khớp `CORE_SDK_SHA256.txt`, xác nhận E2E kết nối Backend & 3 Watch Anchor thật.
 - [ ] **M1-G2.1 (`R3` • `AG-0` + `AG-2` + `AG-5`):** Thực thi **PoC-H1** trên `Xiaomi Smart Band 9` + `Band 9 Pro` (sideload/gỡ `.rpk` offline, 4h Soak Test `14.400` nhịp, `0` OOM/reboot, `0` `Xiaomi SmartHub`, `30s` `Auto-Yield BLE`, xác minh Non-Root Android `authKey` UX → đóng `D-001`).
 - [ ] **M1-G2.2 (`R3` • `AG-0` + `AG-3` + `AG-5`):** Thực thi **PoC-H2** trên `Huawei Watch Fit 5` (`Non-Blocking Safe-Boot < 50 ms`, `0` Error 30/40/47, 60p `1–2 msg/s` `0` OOM trên iPhone RAM 4–6 GB + Android, xác nhận hồ sơ Huawei Enterprise → đóng `D-002`).
