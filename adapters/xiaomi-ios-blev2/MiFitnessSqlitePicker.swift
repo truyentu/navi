@@ -137,10 +137,12 @@ public final class MiFitnessSqlitePicker {
         defer { sqlite3_close(db) }
 
         let tables = try fetchUserTableNames(db: db)
-        var priorityCandidates: [Data] = []
+        var authCandidates: [Data] = []
+        var structuredCandidates: [Data] = []
         var fallbackCandidates: [Data] = []
         var seen = Set<Data>()
-        var sawMaskedInAuthContext = false
+        var sawMaskedInAuthColumn = false
+        var sawMaskedInStructuredColumn = false
 
         for table in tables {
             let escaped = table.replacingOccurrences(of: "\"", with: "\"\"")
@@ -166,17 +168,19 @@ public final class MiFitnessSqlitePicker {
                     if colType == SQLITE_BLOB, kind.isAuth, sqlite3_column_bytes(stmt, idx) == 16,
                        let blobPtr = sqlite3_column_blob(stmt, idx) {
                         let keyData = Data(bytes: blobPtr, count: 16)
-                        if seen.insert(keyData).inserted { priorityCandidates.append(keyData) }
+                        if seen.insert(keyData).inserted { authCandidates.append(keyData) }
                         continue
                     }
                     guard colType == SQLITE_TEXT, let cText = sqlite3_column_text(stmt, idx) else { continue }
                     let value = String(cString: cText)
                     if isMaskedAuthValue(value, isAuthColumn: kind.isAuth, isStructuredColumn: kind.isStructured) {
-                        sawMaskedInAuthContext = true
+                        if kind.isAuth { sawMaskedInAuthColumn = true } else { sawMaskedInStructuredColumn = true }
                     }
                     for keyData in extractHex16Keys(from: value) where seen.insert(keyData).inserted {
-                        if kind.isAuth || kind.isStructured {
-                            priorityCandidates.append(keyData)
+                        if kind.isAuth {
+                            authCandidates.append(keyData)
+                        } else if kind.isStructured {
+                            structuredCandidates.append(keyData)
                         } else {
                             fallbackCandidates.append(keyData)
                         }
@@ -187,8 +191,10 @@ public final class MiFitnessSqlitePicker {
             guard rc == SQLITE_DONE else { throw MiFitnessSqliteError.sqliteOpenFailed }
         }
 
-        if !priorityCandidates.isEmpty { return priorityCandidates + fallbackCandidates }
-        if sawMaskedInAuthContext { throw MiFitnessSqliteError.authKeyMasked }
+        if !authCandidates.isEmpty { return authCandidates + structuredCandidates + fallbackCandidates }
+        if sawMaskedInAuthColumn { throw MiFitnessSqliteError.authKeyMasked }
+        if !structuredCandidates.isEmpty { return structuredCandidates + fallbackCandidates }
+        if sawMaskedInStructuredColumn { throw MiFitnessSqliteError.authKeyMasked }
         if !fallbackCandidates.isEmpty { return fallbackCandidates }
         throw MiFitnessSqliteError.noCandidateKeysFound
     }
@@ -214,7 +220,7 @@ public final class MiFitnessSqlitePicker {
         guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { return false }
         let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
         if values?.isSymbolicLink == true { return false }
-        return values?.isRegularFile ?? true
+        return values?.isRegularFile ?? false
     }
 
     private func streamCopyProtectedFile(from source: URL, to destination: URL) throws -> Int64 {
@@ -229,9 +235,16 @@ public final class MiFitnessSqlitePicker {
         defer { try? writer.close() }
 
         var total: Int64 = 0
-        while let chunk = try reader.read(upToCount: Self.streamChunkBytes), !chunk.isEmpty {
-            try writer.write(contentsOf: chunk)
-            total += Int64(chunk.count)
+        while true {
+            let copied = try autoreleasepool { () throws -> Int? in
+                guard let chunk = try reader.read(upToCount: Self.streamChunkBytes), !chunk.isEmpty else {
+                    return nil
+                }
+                try writer.write(contentsOf: chunk)
+                return chunk.count
+            }
+            guard let copied else { break }
+            total += Int64(copied)
         }
         return total
     }

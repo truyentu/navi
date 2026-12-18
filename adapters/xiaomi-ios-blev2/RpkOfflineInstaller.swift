@@ -65,34 +65,38 @@ public protocol RpkMassTransportProtocol: AnyObject {
     func sendMassUninstall(packageId: String, nowMs: UInt64) throws -> Bool
 }
 
+// Wave 1 framing placeholder over BLE V2 (replaced with verified Vela Mass-Data framing on Wave 2 bench)
 public final class BleV2MassTransportAdapter: RpkMassTransportProtocol {
+    public static let defaultWriteTimeoutMs: UInt64 = 5_000
     private let transport: BleV2Transport
+    private let writeTimeoutMs: UInt64
 
-    public init(transport: BleV2Transport) {
+    public init(transport: BleV2Transport, writeTimeoutMs: UInt64 = defaultWriteTimeoutMs) {
         self.transport = transport
+        self.writeTimeoutMs = max(50, writeTimeoutMs)
     }
 
     public func sendMassPrepare(targetId: String, byteCount: Int, sha256Hex: String, nowMs: UInt64) throws -> Bool {
         let header = Data("MASS:PREP:\(targetId):\(byteCount):\(sha256Hex)".utf8)
-        _ = try transport.sendRawMassPayload(header, nowMs: nowMs)
+        _ = try transport.sendRawMassPayload(header, nowMs: nowMs, waitTimeoutMs: writeTimeoutMs)
         return true
     }
 
     public func sendMassChunk(_ chunk: Data, sequence: Int, nowMs: UInt64) throws {
         var frame = Data([0x4D, UInt8(sequence & 0xFF), UInt8((sequence >> 8) & 0xFF)])
         frame.append(chunk)
-        _ = try transport.sendRawMassPayload(frame, nowMs: nowMs)
+        _ = try transport.sendRawMassPayload(frame, nowMs: nowMs, waitTimeoutMs: writeTimeoutMs)
     }
 
     public func sendMassCommit(targetId: String, sha256Hex: String, nowMs: UInt64) throws -> Bool {
         let commit = Data("MASS:COMMIT:\(targetId):\(sha256Hex)".utf8)
-        _ = try transport.sendRawMassPayload(commit, nowMs: nowMs)
+        _ = try transport.sendRawMassPayload(commit, nowMs: nowMs, waitTimeoutMs: writeTimeoutMs)
         return true
     }
 
     public func sendMassUninstall(packageId: String, nowMs: UInt64) throws -> Bool {
         let cmd = Data("MASS:UNINSTALL:\(packageId)".utf8)
-        _ = try transport.sendRawMassPayload(cmd, nowMs: nowMs)
+        _ = try transport.sendRawMassPayload(cmd, nowMs: nowMs, waitTimeoutMs: writeTimeoutMs)
         return true
     }
 }
@@ -159,29 +163,27 @@ public final class RpkOfflineInstaller {
             throw RpkOfflineInstallError.embeddedAssetMissing
         }
         try validateOfflineOnlyURL(url)
+        let bundleRoot = bundle.bundleURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = bundleRoot.hasSuffix("/") ? bundleRoot : bundleRoot + "/"
+        guard url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(prefix) else {
+            throw RpkOfflineInstallError.remoteDownloadForbidden
+        }
         return try loadAndVerifyLocalFile(at: url, expectedSha256: expected)
     }
 
-    public func installFromURL(
-        _ url: URL,
-        target: RpkTargetArchetype,
-        expectedSha256: String,
-        preflight: WatchDevicePreflight,
-        transport: RpkMassTransportProtocol,
-        nowMs: UInt64,
-        onProgress: ((Double) -> Void)? = nil
+    // Internal-only for unit verification; public API restricts installs to embedded bundle assets (Apple 2.5.2)
+    internal func installFromURL(
+        _ url: URL, target: RpkTargetArchetype, expectedSha256: String,
+        preflight: WatchDevicePreflight, transport: RpkMassTransportProtocol,
+        nowMs: UInt64, onProgress: ((Double) -> Void)? = nil
     ) throws -> RpkInstallReceipt {
         try validateOfflineOnlyURL(url)
         try validatePreflight(preflight)
         let (data, digest) = try loadAndVerifyLocalFile(at: url, expectedSha256: expectedSha256)
         try validatePreflight(preflight, requiredPayloadBytes: Int64(data.count))
         return try streamMassInstall(
-            data: data,
-            sha256Hex: digest,
-            target: target,
-            transport: transport,
-            nowMs: nowMs,
-            onProgress: onProgress
+            data: data, sha256Hex: digest, target: target,
+            transport: transport, nowMs: nowMs, onProgress: onProgress
         )
     }
 
