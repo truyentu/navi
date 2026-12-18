@@ -1,0 +1,22 @@
+# MapLibre Martin v0.15.x vector tile server configuration (.mvt for MapLibre Native)
+# Serves self-hosted Vietnam 34-province PMTiles & MBTiles packs (0 external geocoding/tiles).
+
+listen_addresses: "0.0.0.0:3000"
+worker_processes: 4
+cache_size_mb: 256
+preferred_encoding: gzip
+on_invalid: warn
+
+cors:
+  origin:
+    - "https://api.navi.vn"
+    - "http://127.0.0.1:8000"
+  max_age: 3600
+
+pmtiles:
+  paths:
+    - "/data/tiles/pmtiles"
+
+mbtiles:
+  paths:
+    - "/data/tiles/mbtiles"

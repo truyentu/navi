@@ -47,5 +47,36 @@ services:
     mem_limit: 512m
     restart: unless-stopped
 
+  meilisearch:
+    image: getmeili/meilisearch:v1.60.2
+    container_name: navi2-meilisearch
+    ports: ["127.0.0.1:7700:7700"]
+    environment:
+      MEILI_DB_PATH: "/data/meili_data"
+      MEILI_ENV: "${MEILI_ENV:-development}"
+      MEILI_MASTER_KEY: "${MEILI_MASTER_KEY:-}"
+      MEILI_NO_ANALYTICS: "true"
+    volumes: ["valhalla_data:/data"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7700/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 1g
+    restart: unless-stopped
+
+  martin:
+    # Minimal distroless-style image without curl/wget; probe 127.0.0.1:3000/health externally.
+    image: ghcr.io/maplibre/martin:v0.15.0
+    container_name: navi2-martin
+    profiles: ["tiles"]
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - ../tiles/martin.yaml:/config/martin.yaml:ro
+      - valhalla_data:/data:ro
+    command: ["--config", "/config/martin.yaml"]
+    mem_limit: 512m
+    restart: unless-stopped
+
 volumes:
   valhalla_data: { external: true, name: "${VALHALLA_DATA_VOLUME:-navi2_poc_d1}" }
