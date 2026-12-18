@@ -27,6 +27,7 @@ final class PacedAsyncBleCentralClient: BleCentralClientProtocol {
 
     private var _connectedPeripheralId: UUID?
     private var _canWrite = true
+    private var _stallAfterWrittenCount: Int?
     private var _writtenChunks: [Data] = []
     private var _writeAttempts = 0
     private var _backpressureHits = 0
@@ -35,6 +36,10 @@ final class PacedAsyncBleCentralClient: BleCentralClientProtocol {
     var canWriteWithoutResponse: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _canWrite }
         set { lock.lock(); _canWrite = newValue; lock.unlock() }
+    }
+    var stallAfterWrittenCount: Int? {
+        get { lock.lock(); defer { lock.unlock() }; return _stallAfterWrittenCount }
+        set { lock.lock(); _stallAfterWrittenCount = newValue; lock.unlock() }
     }
     var writtenChunks: [Data] { lock.lock(); defer { lock.unlock() }; return _writtenChunks }
     var backpressureHits: Int { lock.lock(); defer { lock.unlock() }; return _backpressureHits }
@@ -84,6 +89,9 @@ final class PacedAsyncBleCentralClient: BleCentralClientProtocol {
             throw BleV2AdapterError.queueFull
         }
         _writtenChunks.append(chunk)
+        if let stallAt = _stallAfterWrittenCount, _writtenChunks.count >= stallAt {
+            _canWrite = false
+        }
         let doSync = syncAckWrites
         let doAsync = autoAckWrites && !syncAckWrites
         let writeErr = syncWriteError

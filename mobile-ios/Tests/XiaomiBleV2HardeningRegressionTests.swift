@@ -180,4 +180,59 @@ final class XiaomiBleV2HardeningRegressionTests: XCTestCase {
         XCTAssertEqual(keys.first, Data([0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99]))
         XCTAssertEqual(keys.count, 2)
     }
+
+    func testSustainedMidFrameBackpressureExitsBoundedWindowAndReleasesUnwrittenPendingChunks() throws {
+        let central = PacedAsyncBleCentralClient()
+        central.autoAckWrites = false
+        let core = StrictNonceBleV2Core()
+        let ble = BleV2Transport(core: core, central: central, maxPendingChunks: 4)
+        try authenticate(ble)
+        ble.acknowledgeChunksWritten(2, nowMs: 1_040)
+        XCTAssertEqual(ble.pendingChunkCount, 0)
+
+        let chunksBefore = central.writtenChunks.count
+        let sentBefore = ble.sentChunkCount
+        // Allow chunk 1 of the 3-chunk frame to succeed, then keep BLE write queue permanently full on chunk 2+.
+        central.stallAfterWrittenCount = chunksBefore + 1
+
+        let done = XCTestExpectation(description: "sustained mid-frame backpressure exits within bounded window")
+        var caughtError: Error?
+        var elapsedMs: UInt64 = 0
+        DispatchQueue.global(qos: .userInitiated).async {
+            let startNs = DispatchTime.now().uptimeNanoseconds
+            do {
+                _ = try ble.sendEncryptedUwpFrame(Data(repeating: 0x77, count: 550), nowMs: 2_000)
+            } catch {
+                caughtError = error
+            }
+            elapsedMs = (DispatchTime.now().uptimeNanoseconds - startNs) / 1_000_000
+            done.fulfill()
+        }
+
+        let waitResult = XCTWaiter.wait(for: [done], timeout: 2.0)
+        XCTAssertEqual(waitResult, .completed, "Sustained mid-frame backpressure must not livelock")
+        guard waitResult == .completed else {
+            central.stallAfterWrittenCount = nil
+            central.canWriteWithoutResponse = true
+            ble.yieldConnectionNow()
+            return
+        }
+
+        XCTAssertEqual(caughtError as? BleV2AdapterError, .queueFull)
+        XCTAssertGreaterThanOrEqual(elapsedMs, 200, "Must retry across bounded ~250ms mid-frame window")
+        XCTAssertLessThan(elapsedMs, 1_500, "Must exit bounded mid-frame window instead of livelocking")
+        XCTAssertEqual(central.writtenChunks.count - chunksBefore, 1, "Only chunk 1 should have been written")
+        XCTAssertGreaterThan(central.backpressureHits, 1, "Must retry chunk 2 within bounded window before failing")
+        XCTAssertEqual(ble.sentChunkCount - sentBefore, 1)
+        XCTAssertEqual(ble.pendingChunkCount, 1, "Must release 2 unwritten chunks while retaining 1 in-flight chunk")
+
+        // Verify txWriteLock was released and transport recovers once central drains.
+        ble.acknowledgeChunksWritten(1, nowMs: 2_300)
+        XCTAssertEqual(ble.pendingChunkCount, 0)
+        central.stallAfterWrittenCount = nil
+        central.canWriteWithoutResponse = true
+        central.syncAckWrites = true
+        XCTAssertEqual(try ble.sendEncryptedUwpFrame(Data([0xA1, 0x02, 0x04, 0x00, 0x07]), nowMs: 2_400), 1)
+        XCTAssertEqual(ble.pendingChunkCount, 0)
+    }
 }

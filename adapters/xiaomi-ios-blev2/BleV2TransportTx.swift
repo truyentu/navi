@@ -139,6 +139,7 @@ extension BleV2Transport {
 
     func writeReservedChunksUnderTxLock(_ chunks: [Data], deadlineMonoMs: UInt64, requireAuthenticated: Bool) throws {
         var written = 0
+        var effectiveDeadline = deadlineMonoMs
         do {
             for chunk in chunks {
                 while true {
@@ -153,25 +154,18 @@ extension BleV2Transport {
                         written += 1
                         break
                     } catch BleV2AdapterError.queueFull {
-                        let retryDeadline = deadlineMonoMs > 0
-                            ? deadlineMonoMs
-                            : (written > 0 ? Self.saturatingAdd(Self.monotonicNowMs(), Self.midFrameRetryWindowMs) : 0)
-                        guard retryDeadline > 0 else { throw BleV2AdapterError.queueFull }
+                        if effectiveDeadline == 0 && written > 0 {
+                            effectiveDeadline = Self.saturatingAdd(Self.monotonicNowMs(), Self.midFrameRetryWindowMs)
+                        }
+                        guard effectiveDeadline > 0 else { throw BleV2AdapterError.queueFull }
                         try waitForCentralRetry(
                             sinceEpoch: epochBefore,
-                            deadlineMonoMs: retryDeadline,
+                            deadlineMonoMs: effectiveDeadline,
                             requireAuthenticated: requireAuthenticated
                         )
                     }
                 }
             }
-            let postErr: Error? = withLock {
-                _sentChunkCount += written
-                let err = _lastWriteError
-                if err != nil { _lastWriteError = nil }
-                return err
-            }
-            if let postErr { throw BleV2AdapterError.coreFailure(postErr.localizedDescription) }
         } catch {
             let unwritten = chunks.count - written
             withLock {
@@ -180,6 +174,13 @@ extension BleV2Transport {
             }
             throw error
         }
+        let postErr: Error? = withLock {
+            _sentChunkCount += written
+            let err = _lastWriteError
+            if err != nil { _lastWriteError = nil }
+            return err
+        }
+        if let postErr { throw BleV2AdapterError.coreFailure(postErr.localizedDescription) }
     }
 
     private func sendEncryptedPayload(_ plaintext: Data, nowMs: UInt64, waitTimeoutMs: UInt64) throws -> Int {
@@ -253,10 +254,10 @@ extension BleV2Transport {
         }
         switch check {
         case .failure(let err): throw err
-        case .success(true): return
-        case .success(false):
+        case .success(let ready):
             let now = Self.monotonicNowMs()
             guard now < deadlineMonoMs else { throw BleV2AdapterError.queueFull }
+            if ready { return }
             let sliceMs = min(deadlineMonoMs - now, 25)
             _ = capacityCondition.wait(until: Date(timeIntervalSinceNow: Double(sliceMs) / 1_000.0))
             if let postErr = withLock({ validateTxStateLocked(requireAuthenticated: requireAuthenticated) }) {
