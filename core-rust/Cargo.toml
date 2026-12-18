@@ -2,6 +2,9 @@
 resolver = "2"
 members = [
     "uwp-codec-scheduler",
+    "nav-engine",
+    "gnss-fusion",
+    "speedcam-engine",
 ]
 
 [workspace.package]
