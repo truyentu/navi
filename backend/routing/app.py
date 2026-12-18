@@ -2,13 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import math
 import os
-import threading
-import time
-from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -19,10 +14,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from backend.api.rate_limit import DeviceTokenRateLimiter, extract_device_token
 from backend.routing.anti_442 import RouteNoPathError, UpstreamUnavailableError
 from backend.routing.valhalla_client import ValhallaClient
 
-MAX_REQUEST_BODY_BYTES, MAX_DEVICE_TOKEN_LEN = 262_144, 256
+MAX_REQUEST_BODY_BYTES = 262_144
 
 
 def _reject_non_finite(token: str) -> None:
@@ -33,6 +29,7 @@ class GeoPoint(BaseModel):
     model_config = ConfigDict(strict=True)
     lat: float = Field(..., ge=-90.0, le=90.0)
     lon: float = Field(..., ge=-180.0, le=180.0)
+
 
 class RouteRequest(BaseModel):
     model_config = ConfigDict(strict=True)
@@ -47,12 +44,14 @@ class RouteRequest(BaseModel):
     search_radius_m: int = Field(default=35, ge=15, le=500)
     anti_442_tier: int = Field(default=1, ge=1, le=3)
 
+
 class RouteStep(BaseModel):
     maneuver_id: int = Field(..., ge=0, le=15)
     roundabout_exit: int = Field(default=0, ge=0, le=8)
     distance_m: int = Field(..., ge=0)
     street_name: str
     location: GeoPoint
+
 
 class RouteCandidate(BaseModel):
     distance_m: int = Field(..., ge=0)
@@ -62,8 +61,10 @@ class RouteCandidate(BaseModel):
     has_last_mile_walk: bool = False
     last_mile_walk_m: int = Field(default=0, ge=0)
 
+
 class RouteResponse(BaseModel):
     routes: list[RouteCandidate]
+
 
 class ApiError(BaseModel):
     error_code: str = Field(..., min_length=1)
@@ -71,34 +72,6 @@ class ApiError(BaseModel):
     retryable: bool
     fallback_offline: bool
     retry_after_s: int | None = Field(default=None, ge=0)
-
-
-class _DeviceTokenRateLimiter:
-    """CGNAT-safe O(1) LRU-bounded sliding-window limiter keyed by X-Device-Token hash."""
-
-    def __init__(self, max_requests: int, window_s: int, max_buckets: int = 10_000) -> None:
-        self.max_requests, self.window_s, self.max_buckets = max(1, max_requests), max(1, window_s), max(1, max_buckets)
-        self._buckets: OrderedDict[bytes, deque[float]] = OrderedDict()
-        self._lock = threading.Lock()
-
-    def allow(self, device_token: str) -> tuple[bool, int]:
-        key = hashlib.blake2s(device_token.encode("utf-8"), digest_size=16).digest()
-        now = time.monotonic()
-        cutoff = now - self.window_s
-        with self._lock:
-            bucket = self._buckets.get(key)
-            if bucket is None:
-                while len(self._buckets) >= self.max_buckets:
-                    self._buckets.popitem(last=False)
-                bucket = self._buckets[key] = deque()
-            else:
-                self._buckets.move_to_end(key)
-            while bucket and bucket[0] <= cutoff:
-                bucket.popleft()
-            if len(bucket) >= self.max_requests:
-                return False, max(1, int(math.ceil(self.window_s - (now - bucket[0]))))
-            bucket.append(now)
-            return True, 0
 
 
 def _err(status: int, code: str, *, retryable: bool, fallback_offline: bool, upstream_code: int | None = None, retry_after_s: int | None = None) -> JSONResponse:
@@ -122,25 +95,12 @@ async def _read_bounded_body(request: Request) -> bytes | None:
     return bytes(buf)
 
 
-def create_app(
-    valhalla_client: ValhallaClient | None = None, rate_limit_max: int | None = None,
-    rate_limit_window_s: int | None = None, rate_limit_max_buckets: int = 10_000,
-) -> Starlette:
-    owns_client, client = valhalla_client is None, valhalla_client or ValhallaClient()
-    max_req = rate_limit_max if rate_limit_max is not None else int(os.getenv("NAVI_RATE_LIMIT_MAX", "60"))
-    win_s = rate_limit_window_s if rate_limit_window_s is not None else int(os.getenv("NAVI_RATE_LIMIT_WINDOW_S", "60"))
-    limiter = _DeviceTokenRateLimiter(max_requests=max_req, window_s=win_s, max_buckets=rate_limit_max_buckets)
-
-    @asynccontextmanager
-    async def _lifespan(_app: Starlette):
-        try:
-            yield
-        finally:
-            if owns_client: client.close()
+def create_route_routes(client: ValhallaClient, limiter: DeviceTokenRateLimiter) -> list[Route]:
+    """Build reusable Starlette route for POST /v1/route using shared CGNAT-safe limiter."""
 
     async def compute_route(request: Request) -> JSONResponse:
-        token = (request.headers.get("X-Device-Token") or "").strip()
-        if not token or len(token) > MAX_DEVICE_TOKEN_LEN:
+        token = extract_device_token(request.headers)
+        if token is None:
             return _err(401, "AUTH_SESSION_EXPIRED", retryable=True, fallback_offline=False)
         allowed, retry_after = limiter.allow(token)
         if not allowed:
@@ -153,7 +113,7 @@ def create_app(
             if not isinstance(parsed, dict) or ("heading_deg" in parsed and parsed["heading_deg"] is None):
                 raise ValueError("Invalid RouteRequest JSON shape")
             req_model = RouteRequest.model_validate(parsed)
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, ValidationError):
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError, ValidationError):
             return _err(400, "NET_TLS_OR_HTTP_ERROR", retryable=False, fallback_offline=False)
         try:
             result = await run_in_threadpool(client.compute_ranked_routes, req_model.model_dump())
@@ -166,10 +126,31 @@ def create_app(
             return _err(503, code, retryable=True, fallback_offline=True, retry_after_s=retry)
         return JSONResponse(status_code=200, content=validated.model_dump())
 
-    app_inst = Starlette(
-        routes=[Route("/healthz", lambda _r: JSONResponse({"status": "ok"}), methods=["GET"]), Route("/v1/route", compute_route, methods=["POST"])],
-        lifespan=_lifespan,
-    )
+    return [Route("/v1/route", compute_route, methods=["POST"])]
+
+
+def create_app(
+    valhalla_client: ValhallaClient | None = None, rate_limit_max: int | None = None,
+    rate_limit_window_s: int | None = None, rate_limit_max_buckets: int = 10_000,
+) -> Starlette:
+    owns_client, client = valhalla_client is None, valhalla_client or ValhallaClient()
+    max_req = rate_limit_max if rate_limit_max is not None else int(os.getenv("NAVI_RATE_LIMIT_MAX", "60"))
+    win_s = rate_limit_window_s if rate_limit_window_s is not None else int(os.getenv("NAVI_RATE_LIMIT_WINDOW_S", "60"))
+    limiter = DeviceTokenRateLimiter(max_requests=max_req, window_s=win_s, max_buckets=rate_limit_max_buckets)
+
+    @asynccontextmanager
+    async def _lifespan(_app: Starlette):
+        try:
+            yield
+        finally:
+            if owns_client:
+                client.close()
+
+    async def _unhandled(_req: Request, _exc: Exception) -> JSONResponse:
+        return _err(503, "NET_SERVER_ERROR", retryable=True, fallback_offline=True, retry_after_s=5)
+
+    routes = [Route("/healthz", lambda _r: JSONResponse({"status": "ok"}), methods=["GET"])] + create_route_routes(client, limiter)
+    app_inst = Starlette(routes=routes, lifespan=_lifespan, exception_handlers={Exception: _unhandled})
     app_inst.state.rate_limiter = limiter
     return app_inst
 

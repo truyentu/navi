@@ -30,7 +30,15 @@ services:
     container_name: navi2-routing-api
     working_dir: /app
     ports: ["127.0.0.1:8000:8000"]
-    environment: { VALHALLA_URL: "http://valhalla-vn:8002", PYTHONPATH: "/app", NAVI_RATE_LIMIT_MAX: "60", NAVI_RATE_LIMIT_WINDOW_S: "60" }
+    environment:
+      VALHALLA_URL: "http://valhalla-vn:8002"
+      MEILI_URL: "http://meilisearch:7700"
+      MEILI_API_KEY: "${MEILI_MASTER_KEY:-}"
+      NAVI_ED25519_PRIVATE_KEY_B64: "${NAVI_ED25519_PRIVATE_KEY_B64:-}"
+      NAVI_DB_PATH: "/tmp/navi2.sqlite"
+      PYTHONPATH: "/app"
+      NAVI_RATE_LIMIT_MAX: "60"
+      NAVI_RATE_LIMIT_WINDOW_S: "60"
     volumes:
       - ../../backend:/app/backend:ro
       - ../../contracts:/app/contracts:ro
@@ -38,7 +46,7 @@ services:
     command:
       - /bin/sh
       - -c
-      - "pip install --no-cache-dir --quiet starlette==1.10.0 pydantic==2.13.4 httpx==0.28.1 uvicorn==0.34.0 && exec uvicorn backend.routing.app:app --host 0.0.0.0 --port 8000"
+      - "pip install --no-cache-dir --quiet starlette==1.10.0 pydantic==2.13.4 httpx==0.28.1 uvicorn==0.34.0 cryptography==44.0.0 && exec uvicorn backend.api.app:app --host 0.0.0.0 --port 8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
       interval: 10s
