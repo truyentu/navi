@@ -184,6 +184,7 @@ function createP2pBridge(opts) {
     var myEpoch = sessionEpoch;
     started = true;
     platform = ioMod.resolvePlatform(cfg.platform);
+    bright.reset();
     var vm0 = fsm.getViewModel();
     bright.apply(platform, vm0.screenPolicy, vm0.phase, nowFn());
 
@@ -203,7 +204,8 @@ function createP2pBridge(opts) {
       client.registerReceiver({
         onSuccess: function () {
           if (!started || myEpoch !== sessionEpoch) {
-            safeUnregister(client);
+            var activeClient = started && platform ? platform.p2pClient : null;
+            if (client !== activeClient) safeUnregister(client);
             return;
           }
           receiverRegistered = true;

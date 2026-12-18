@@ -133,18 +133,23 @@ test('R3 soak: 8h Idle + 60-min 1Hz Vector Nav with haptic/CallAlert leaks 0 tim
   assert.equal(h.timers.activeTimeouts(), 0);
   assert.equal(h.timers.activeIntervals(), 1);
 
-  // 60-min 1 Hz navigation (3,600s) with 45-pt 0x03 + 4 Hz ticks + interleaved haptic & 0x06 CallAlert
+  // 60-min 1 Hz navigation (3,600s) on ONE continuous trip_id=20 with 8 streets (caps steps at 6),
+  // 45-pt 0x03 + 4 Hz ticks + real nav haptic code 5 (15s cooldown -> ~240 bursts) & 0x06 CallAlert
   var vecPayload = buildVec03B64(1, 45);
-  var navPayloads = [
-    buildNav02B64(1, 350, 'Xa lộ Hà Nội 1'),
-    hlp.encodeNav02B64(2, 340, 0x81, 5, 'Xa lộ Hà Nội 2'),
-    buildNav02B64(3, 330, 'Xa lộ Hà Nội 3')
+  var streets = [
+    'Xa lộ Hà Nội 1', 'Xa lộ Hà Nội 2', 'Điện Biên Phủ', 'Nguyễn Thị Minh Khai',
+    'Lê Duẩn', 'Đồng Khởi', 'Tôn Đức Thắng', 'Võ Văn Kiệt'
   ];
+  var navPayloads = [];
+  for (var si = 0; si < streets.length; si += 1) {
+    var hCode = (si % 3 === 1) ? 5 : 0;
+    navPayloads.push(hlp.encodeNav02B64(si + 1, 350 - si * 10, 0x81, hCode, streets[si], 20));
+  }
   var callRingB64 = hlp.encodeCall06B64(9, 77, 0x01, 'Trần Thu Hà');
   var callEndB64 = hlp.encodeCall06B64(10, 77, 0x02, 'Trần Thu Hà');
   for (var sec = 0; sec < 3600; sec += 1) {
     now += 250;
-    h.deliver(navPayloads[sec % 3]);
+    h.deliver(navPayloads[sec % navPayloads.length]);
     h.deliver(vecPayload);
     if (sec === 600 || sec === 1800) h.deliver(callRingB64);
     if (sec === 605 || sec === 1805) h.deliver(callEndB64);
@@ -161,8 +166,8 @@ test('R3 soak: 8h Idle + 60-min 1Hz Vector Nav with haptic/CallAlert leaks 0 tim
   assert.equal(page.phase, 'NAVIGATING');
   assert.equal(page.watchStyle, 'MAP_VISUAL');
   assert.equal(page.callVisible, false);
-  assert.ok(page.steps.length <= 6);
-  assert.ok(h.getVibCount() > 0, 'haptic scheduler must fire during soak');
+  assert.equal(page.steps.length, 6, 'continuous 8-street trip must saturate and cap steps at MAX_STEPS=6');
+  assert.ok(h.getVibCount() >= 400, 'nav haptic code 5 (15s cooldown) + CallAlert must fire >=400 pulses, got ' + h.getVibCount());
   assert.equal(h.sent.length, sentAtBoot); // Zero spurious TX or drought errors
   assert.ok(h.getDrawCalls() > 0 && h.getDrawCalls() <= 3601, 'canvas draws must stay <= 1 Hz: ' + h.getDrawCalls());
   assert.equal(h.timers.activeTimeouts(), 0, 'zero leaked timeouts after 60-min soak');
@@ -204,9 +209,11 @@ test('deterministic unsigned DevEco 3.1 bundles match WATCH_ARTIFACTS_SHA256.txt
     '    names = sorted(i.filename for i in infos)',
     '    sys_set = sorted(set(i.create_system for i in infos))',
     '    ver_set = sorted(set(i.create_version for i in infos))',
+    '    ext_set = sorted(set(i.extract_version for i in infos))',
+    '    cmp_set = sorted(set(i.compress_type for i in infos))',
     '    dt_set = [list(d) for d in sorted(set(i.date_time for i in infos))]',
     '    cfg = json.loads(z.read("src/main/config.json").decode("utf-8"))',
-    '    print(json.dumps({"names": names, "sys": sys_set, "ver": ver_set, "dt": dt_set, "compat": cfg["app"]["apiVersion"]["compatible"], "win": cfg["module"]["distroFilter"]["screenWindow"]["value"]}))'
+    '    print(json.dumps({"names": names, "sys": sys_set, "ver": ver_set, "ext": ext_set, "cmp": cmp_set, "dt": dt_set, "compat": cfg["app"]["apiVersion"]["compatible"], "win": cfg["module"]["distroFilter"]["screenWindow"]["value"]}))'
   ].join('\n');
 
   targets.forEach(function (t) {
@@ -220,6 +227,8 @@ test('deterministic unsigned DevEco 3.1 bundles match WATCH_ARTIFACTS_SHA256.txt
     assert.deepEqual(info.win, [t.win]);
     assert.deepEqual(info.sys, [3], 'ZipInfo create_system must be pinned to 3 across OSes');
     assert.deepEqual(info.ver, [20], 'ZipInfo create_version must be pinned to 20 across OSes');
+    assert.deepEqual(info.ext, [20], 'ZipInfo extract_version must be pinned to 20 across OSes');
+    assert.deepEqual(info.cmp, [0], 'ZIP_STORED avoids zlib vs zlib-ng cross-OS SHA-256 drift');
     assert.deepEqual(info.dt, [[2026, 12, 18, 0, 0, 0]]);
     assert.ok(info.names.indexOf('src/main/js/default/pages/index/index.hml') >= 0);
     assert.ok(info.names.indexOf('src/main/js/default/shared/generated/fsm.js') >= 0);

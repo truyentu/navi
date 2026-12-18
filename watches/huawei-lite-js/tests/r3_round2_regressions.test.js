@@ -9,6 +9,7 @@ var path = require('node:path');
 var ioMod = require('../shared/platform_io.js');
 var bridgeMod = require('../shared/p2p_bridge.js');
 var navPageMod = require('../shared/pages/nav_page.js');
+var uwpMod = require('../shared/generated/uwp.js');
 var h = require('./test_helpers.js');
 
 var LITE_ROOT = path.resolve(__dirname, '..');
@@ -166,12 +167,6 @@ test('MAJOR 7: paintCanvas skips when hidden, schedules post-resize repaint & re
   var timers = h.makeVirtualTimers(function () { return now; });
   var draws = 0;
   var receiver = null;
-  var fakeCtx = {
-    fillStyle: '', strokeStyle: '', lineWidth: 1,
-    fillRect: function () { draws += 1; },
-    beginPath: function () {}, moveTo: function () {}, lineTo: function () {},
-    closePath: function () {}, arc: function () {}, stroke: function () {}, fill: function () {}
-  };
   var page = navPageMod.createLiteNavPage({
     archetype: 'RECT', screenW: 408, screenH: 480, cornerRadiusPx: 68,
     timers: timers, nowFn: function () { return now; },
@@ -182,7 +177,7 @@ test('MAJOR 7: paintCanvas skips when hidden, schedules post-resize repaint & re
       }
     }
   });
-  page.$refs = { navCanvas: { getContext: function () { return fakeCtx; } } };
+  page.$refs = { navCanvas: { getContext: function () { return h.makeNoopCanvasCtx(function () { draws += 1; }); } } };
   page.onInit();
   page.onReady();
   timers.fireByDelay(200);
@@ -190,27 +185,25 @@ test('MAJOR 7: paintCanvas skips when hidden, schedules post-resize repaint & re
   receiver.onReceiveMessage({ data: h.encodeVec03B64(2, 12) });
   assert.equal(draws, 1);
 
-  // Rotate triggers canvas resize -> schedules 32ms post-layout-flush repaint
   now += 1000;
   page.onRotateScreen();
   var drawsAfterRot = draws;
   assert.equal(timers.fireByDelay(32), 1);
   assert.equal(draws, drawsAfterRot + 1);
 
-  // onHide stops drawing while hidden and resets 1 Hz throttle so quick onShow (<1000ms) repaints
   page.onHide();
   draws = 0;
   now += 100;
   receiver.onReceiveMessage({ data: h.encodeVec03B64(3, 12) });
   assert.equal(draws, 0);
 
-  now += 150; // Total 250 ms < 1000 ms since last draw before onHide
+  now += 150;
   page.onShow();
   assert.equal(draws, 1);
   page.onDestroy();
 });
 
-test('MAJOR 8 (bridge): onScreenPolicyChange uses live nowFn() instead of stale lastNowMs after wake expiry', function () {
+test('MAJOR 8 (bridge) & R3 audit: live nowFn(), shared-client stale onSuccess, null p2pClient, async fail & remount', function () {
   var brightNow = 10000;
   var brightLog = [];
   var brWake = bridgeMod.createP2pBridge({
@@ -222,11 +215,82 @@ test('MAJOR 8 (bridge): onScreenPolicyChange uses live nowFn() instead of stale 
   });
   brWake.start();
   brWake.handleIncomingMessage({ data: h.encodeNav02B64(1, 200, 0x81, 0) }, 10000);
-  brWake.fsm.cyclePowerMode(); // DIM_SLEEP (40)
-  brWake.triggerTemporaryWake(4000, 10000); // Wake -> 180 until 14000
+  brWake.fsm.cyclePowerMode();
+  brWake.triggerTemporaryWake(4000, 10000);
   assert.equal(brightLog[brightLog.length - 1], 180);
-  brightNow = 15000; // Expired without any tick/frame
-  brWake.fsm.cyclePowerMode(); // TRUE_BLACK_OLED -> reads live nowFn()=15000 -> 5
+  brightNow = 15000;
+  brWake.fsm.cyclePowerMode();
   assert.equal(brightLog[brightLog.length - 1], 5);
   brWake.stop();
+
+  var regCbs = [];
+  var unregCalls = 0;
+  var brightCalls = 0;
+  var sharedClient = {
+    registerReceiver: function (cb) { regCbs.push(cb); },
+    unregisterReceiver: function () { unregCalls += 1; },
+    send: function (_m, cb) { cb.onSendResult(207); }
+  };
+  var br = bridgeMod.createP2pBridge({
+    archetype: 'RECT',
+    platform: {
+      p2pClient: sharedClient,
+      brightness: { setKeepScreenOn: function () { brightCalls += 1; }, setValue: function () {} }
+    }
+  });
+  br.start();
+  br.stop();
+  var bBefore = brightCalls;
+  br.start();
+  assert.ok(brightCalls > bBefore);
+  regCbs[1].onSuccess();
+  regCbs[0].onSuccess(); // Late Session-1 must NOT unregister Session-2 on sharedClient
+  assert.equal(unregCalls, 0);
+  assert.equal(br.getStats().receiverRegistered, true);
+  br.stop();
+  assert.equal(unregCalls, 1);
+
+  function GlobalP2p() { this.leaked = true; }
+  global.P2pClient = GlobalP2p;
+  try { assert.equal(ioMod.resolvePlatform({ p2pClient: null }).p2pClient, null); } finally { delete global.P2pClient; }
+
+  var asyncCalls = 0;
+  var drv = ioMod.createBrightnessDriver();
+  var platFail = {
+    brightness: {
+      setKeepScreenOn: function (c) { asyncCalls += 1; if (asyncCalls === 1 && c.fail) c.fail(); },
+      setValue: function () {}
+    }
+  };
+  var pol = { keepScreenOn: true, dimmed: false, powerMode: 'ALWAYS_ON' };
+  drv.apply(platFail, pol, 'NAVIGATING', 1000);
+  drv.apply(platFail, pol, 'NAVIGATING', 2000);
+  assert.equal(asyncCalls, 2);
+
+  var now = 40000;
+  var timers = h.makeVirtualTimers(function () { return now; });
+  var draws = 0;
+  var rx = null;
+  var ctx = h.makeNoopCanvasCtx(function () { draws += 1; });
+  var page = navPageMod.createLiteNavPage({
+    archetype: 'RECT', timers: timers, nowFn: function () { return now; },
+    platform: { p2pClient: { registerReceiver: function (cb) { rx = cb; cb.onSuccess(); }, send: function (_m, cb) { cb.onSendResult(207); } } }
+  });
+  page.$refs = { navCanvas: { getContext: function () { return ctx; } } };
+  page.onInit();
+  page.runDeferredBoot();
+  assert.equal(page.bootSplashVisible, false);
+  var navFrame = h.encodeNav02B64(1, 220, 0x81, 5, 'Lê Lợi', 20);
+  assert.equal(uwpMod.decodeBase64Frame(navFrame, 1024).hapticCode, 5);
+  rx.onReceiveMessage({ data: navFrame });
+  page.onHide();
+  page.$refs = {};
+  draws = 0;
+  now += 500;
+  page.onShow();
+  assert.equal(draws, 0);
+  page.$refs = { navCanvas: { getContext: function () { return ctx; } } };
+  assert.equal(timers.fireByDelay(32), 1);
+  assert.equal(draws, 1);
+  page.onDestroy();
 });

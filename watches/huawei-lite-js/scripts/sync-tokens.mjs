@@ -21,7 +21,7 @@ function assertNoForbiddenAssets(dir, rootDir) {
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) {
       assertNoForbiddenAssets(full, rootDir);
-    } else if (ent.name.endsWith('.ets') || ent.name.endsWith('.mc')) {
+    } else if (ent.name.toLowerCase().endsWith('.ets') || ent.name.toLowerCase().endsWith('.mc')) {
       const rel = path.relative(rootDir, full).replace(/\\/g, '/');
       throw new Error(`Forbidden M14 asset leaked into M13 tokens dir: ${rel}`);
     }

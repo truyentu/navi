@@ -118,6 +118,12 @@ function checkConfigContent(rel, text, fullPath) {
     const normRel = rel.replace(/\\/g, '/');
     if (normRel.startsWith('targets/')) {
       if (bp?.apiType !== 'faMode') errs.push(`${rel}: module build-profile must set apiType="faMode"`);
+      if (bp?.apiVersion) {
+        if (bp.apiVersion.compatible !== 6) errs.push(`${rel}: apiVersion.compatible must be 6`);
+        if (typeof bp.apiVersion.target === 'number' && bp.apiVersion.target > 6) {
+          errs.push(`${rel}: apiVersion.target > 6`);
+        }
+      }
     } else if (Array.isArray(bp?.app?.products) && bp.app.products.length > 0) {
       for (const prod of bp.app.products) {
         if (prod?.apiVersion?.compatible !== 6) {

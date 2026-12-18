@@ -49,7 +49,7 @@ function resolvePythonBin() {
   if (process.env.PYTHON) candidates.push(process.env.PYTHON);
   candidates.push('python3', 'python');
   for (const cmd of candidates) {
-    const res = spawnSync(cmd, ['-c', 'import sys; sys.exit(0)'], { stdio: 'ignore' });
+    const res = spawnSync(cmd, ['-c', 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)'], { stdio: 'ignore' });
     if (res && res.status === 0) return cmd;
   }
   throw new Error('Missing Python 3 interpreter (tried PYTHON, python3, python)');
@@ -77,15 +77,16 @@ function buildDeterministicZipDirect(targetDir, sharedDir, outZip) {
     'entries.sort(key=lambda x: x[0])',
     'rewritten = False',
     'has_icon = False',
-    'with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:',
+    'with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_STORED) as zf:',
     '    for arc, full in entries:',
     '        info = zipfile.ZipInfo(arc, date_time=(2026, 12, 18, 0, 0, 0))',
     '        info.create_system = 3',
     '        info.create_version = 20',
     '        info.extract_version = 20',
-    '        info.compress_type = zipfile.ZIP_DEFLATED',
+    '        info.compress_type = zipfile.ZIP_STORED',
     '        info.external_attr = 0o644 << 16',
-    '        raw = open(full, "rb").read()',
+    '        with open(full, "rb") as fh:',
+    '            raw = fh.read()',
     '        if arc.lower().endswith(TEXT_EXTS):',
     '            raw = raw.replace(b"\\r\\n", b"\\n")',
     '        if arc == "src/main/resources/base/media/icon.png":',
@@ -114,7 +115,7 @@ function sha256File(filePath) {
 }
 
 function main() {
-  execFileSync(process.execPath, [VERIFY_SCRIPT], { cwd: LITE_ROOT, stdio: 'pipe' });
+  execFileSync(process.execPath, [VERIFY_SCRIPT], { cwd: LITE_ROOT, stdio: ['ignore', 'ignore', 'inherit'] });
   fs.mkdirSync(DIST_DIR, { recursive: true });
   const results = [];
   const sharedDir = path.join(LITE_ROOT, 'shared');

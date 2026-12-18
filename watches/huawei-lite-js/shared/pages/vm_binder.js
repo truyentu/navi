@@ -90,6 +90,7 @@ function buildInitialData(archetype, screenW, screenH, cornerRadiusPx, nowMs) {
     rainLock: false,
     rainPillText: 'KHÓA',
     showCanvas: false,
+    showNavBody: true,
     showBottomBar: false,
     stepListVisible: false,
     steps: [],
@@ -175,6 +176,7 @@ function applyViewModel(ctx, vm, screenW, screenH, tracker) {
   setIfChanged(ctx, 'rainLock', vm.rainLock);
   setIfChanged(ctx, 'rainPillText', vm.rainLock ? 'MƯA' : 'KHÓA');
   setIfChanged(ctx, 'showCanvas', showCanvas);
+  setIfChanged(ctx, 'showNavBody', !vm.stepListVisible);
   setIfChanged(ctx, 'showBottomBar', vm.showBottomBar);
   setIfChanged(ctx, 'stepListVisible', vm.stepListVisible);
   setIfChanged(ctx, 'callVisible', vm.callAlert.visible);

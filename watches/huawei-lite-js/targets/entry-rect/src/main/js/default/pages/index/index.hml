@@ -30,7 +30,7 @@
         <text class="eco-pill">{{ecoPillText}}</text>
       </div>
 
-      <div class="{{navLayoutClass}}">
+      <div class="{{navLayoutClass}}" if="{{showNavBody}}">
         <div class="{{hudColClass}}" if="{{showSpeedBefore}}">
           <div class="{{speedBoxClass}}">
             <text class="{{speedValClass}}">{{speedKph}} km/h</text>
@@ -71,8 +71,9 @@
         </div>
       </div>
 
-      <!-- Step List Drawer (hides canvas while open; hidden when Rain Lock active) -->
+      <!-- Step List Drawer (replaces nav body while open; hidden when Rain Lock active) -->
       <div class="step-list" if="{{stepListVisible}}">
+        <text class="step-hdr">Lộ trình tiếp theo</text>
         <div class="step-item" for="{{steps}}" tid="id">
           <text class="step-txt">{{$item.text}}</text>
         </div>

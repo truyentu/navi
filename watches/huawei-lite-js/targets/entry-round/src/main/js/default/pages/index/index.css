@@ -42,7 +42,7 @@
 
 .speed-row { width: 100%; flex-direction: row; justify-content: space-between; align-items: center; }
 .speed-col-land { width: 100%; flex-direction: column; justify-content: center; align-items: center; }
-.radar-box { width: 100%; flex-direction: column; align-items: center; background-color: #0a111d; padding: 5px; border-radius: 12px; }
+.radar-box { width: 100%; flex-direction: row; justify-content: space-between; align-items: center; background-color: #0a111d; border-width: 1px; border-color: #1e293b; padding-left: 8px; padding-right: 8px; padding-top: 4px; padding-bottom: 4px; border-radius: 12px; }
 .radar-box-land { width: 100%; flex-direction: column; align-items: center; background-color: #0a111d; padding: 4px; border-radius: 10px; }
 .speed-val { font-size: 24px; color: #ffffff; }
 .speed-val-land { font-size: 16px; color: #ffffff; text-align: center; }
@@ -53,14 +53,15 @@
 .eta-val { font-size: 15px; color: #94a3b8; }
 .eta-val-land { font-size: 13px; color: #94a3b8; margin-top: 4px; text-align: center; }
 
-.step-list { flex-direction: column; background-color: #0a111d; padding: 5px; border-radius: 10px; }
+.step-list { flex-direction: column; background-color: #0a111d; padding: 6px; border-radius: 10px; }
+.step-hdr { font-size: 14px; color: #00e5ff; margin-bottom: 4px; }
 .step-item { padding-top: 2px; padding-bottom: 2px; }
 .step-txt { font-size: 14px; color: #e2e8f0; }
 
 .bottom-bar { flex-direction: row; justify-content: space-between; align-items: center; margin-top: 2px; }
 .ctl-btn { height: 36px; font-size: 13px; color: #ffffff; background-color: #1e293b; border-radius: 14px; padding-left: 6px; padding-right: 6px; }
 
-.call-banner { width: 100%; background-color: #0a111d; border-width: 3px; border-color: #00e676; flex-direction: column; justify-content: center; align-items: center; padding: 8px; }
+.call-banner { width: 100%; background-color: #0a111d; border-width: 3px; border-color: #00e676; flex-direction: column; justify-content: center; align-items: center; padding-left: 56px; padding-right: 56px; padding-top: 22px; padding-bottom: 8px; }
 .call-app { font-size: 18px; color: #00e676; }
 .call-caller { font-size: 20px; color: #ffffff; margin-top: 4px; }
 .call-mute { margin-top: 8px; height: 38px; font-size: 15px; color: #ffffff; background-color: #ff1744; border-radius: 16px; padding-left: 12px; padding-right: 12px; }

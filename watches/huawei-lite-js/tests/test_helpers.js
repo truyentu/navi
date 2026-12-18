@@ -12,7 +12,7 @@ function resolvePythonBin() {
   if (process.env.PYTHON) candidates.push(process.env.PYTHON);
   candidates.push('python3', 'python');
   for (var i = 0; i < candidates.length; i += 1) {
-    var r = cp.spawnSync(candidates[i], ['-c', 'import sys; sys.exit(0)'], { stdio: 'ignore' });
+    var r = cp.spawnSync(candidates[i], ['-c', 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)'], { stdio: 'ignore' });
     if (r && r.status === 0) {
       cachedPythonBin = candidates[i];
       return cachedPythonBin;
@@ -116,13 +116,14 @@ function makeVirtualTimers(getNowFn) {
   };
 }
 
-function encodeNav02B64(seq, distM, flags, hapticCode, street) {
+function encodeNav02B64(seq, distM, flags, hapticCode, street, tripId) {
   var s = Buffer.from(street || 'Trần Hưng Đạo', 'utf8');
+  var tid = typeof tripId === 'number' ? tripId & 0xFFFF : 11;
   var b = [
     0xA1, 0x02, seq & 0xFF, (typeof flags === 'number' ? flags : 0x81) & 0xFF,
-    11, 0, 232, 3, 144, 1, 50, 0, 0, 0, 3, 0,
+    tid & 0xFF, (tid >>> 8) & 0xFF, 232, 3, 144, 1, 50, 0, 0, 0, 3, 0,
     distM & 0xFF, (distM >>> 8) & 0xFF, (distM >>> 16) & 0xFF, (distM >>> 24) & 0xFF,
-    12, 0, 45, 0, 90, 0, 0, (hapticCode || 0) & 0xFF, 0, s.length
+    12, 0, 45, 0, 90, 0, (hapticCode || 0) & 0xFF, 1, 0, s.length
   ];
   for (var i = 0; i < s.length; i += 1) b.push(s[i]);
   b.push(uwpMod.crc8Ccitt(b, b.length));
@@ -148,9 +149,19 @@ function encodeCall06B64(seq, callId, flags, caller) {
   return uwpMod.encodeBase64Wrap(b, 1024);
 }
 
+function makeNoopCanvasCtx(onDrawFn) {
+  return {
+    fillStyle: '', strokeStyle: '', lineWidth: 1,
+    fillRect: function () { if (onDrawFn) onDrawFn(); },
+    beginPath: function () {}, moveTo: function () {}, lineTo: function () {},
+    closePath: function () {}, arc: function () {}, stroke: function () {}, fill: function () {}
+  };
+}
+
 module.exports = {
   resolvePythonBin: resolvePythonBin,
   makeVirtualTimers: makeVirtualTimers,
+  makeNoopCanvasCtx: makeNoopCanvasCtx,
   encodeNav02B64: encodeNav02B64,
   encodeVec03B64: encodeVec03B64,
   encodeCall06B64: encodeCall06B64

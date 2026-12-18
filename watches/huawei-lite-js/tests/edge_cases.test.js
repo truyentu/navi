@@ -211,13 +211,16 @@ test('BLOCKER 4 & MAJOR 8: HML/CSS class parity, 4-rotation synced layout, verti
   rx.onReceiveMessage({ data: h.encodeNav02B64(1, 250, 0x81, 0) }); // maneuverId=3 ('←')
   assert.equal(rectPage.maneuverGlyph, '←');
   assert.equal(rectPage.showCanvas, true);
-  assert.ok(rectPage.canvasH <= 145);
+  assert.equal(rectPage.showNavBody, true);
+  assert.ok(rectPage.canvasH <= 125);
 
   rectPage.onToggleStepList();
   assert.equal(rectPage.stepListVisible, true);
   assert.equal(rectPage.showCanvas, false);
+  assert.equal(rectPage.showNavBody, false);
   rectPage.onToggleStepList();
   assert.equal(rectPage.showCanvas, true);
+  assert.equal(rectPage.showNavBody, true);
 
   rectPage.onRotateScreen(); // 90 deg: ALL 4 styles use vertical column inside 28% width
   var expectedLandBox = {
@@ -252,11 +255,12 @@ test('BLOCKER 4 & MAJOR 8: HML/CSS class parity, 4-rotation synced layout, verti
     var phys = uiMod.computePhysicalStage('ROUND', 466, 466, layout, 38);
     var maxTopChord = safeAreaMod.computeRoundChordWidth(466, phys.padY, 16);
     var maxBotChord = safeAreaMod.computeRoundChordWidth(466, 466 - phys.padY, 16);
-    var maxMidChord = safeAreaMod.computeRoundChordWidth(466, phys.padY + 38, 16);
+    var maxMidChord = safeAreaMod.computeRoundChordWidth(466, phys.padY + 30, 16);
     assert.ok(phys.topRowW > 0 && phys.topRowW <= maxTopChord);
     assert.ok(phys.bottomBarW > 0 && phys.bottomBarW <= maxBotChord);
     assert.ok(phys.midRowW > 0 && phys.midRowW <= maxMidChord);
+    assert.ok(phys.canvasH <= 105, 'Round canvasH must stay compact inside 372px innerH');
     assert.ok(Math.sqrt(Math.pow(phys.topRowW / 2, 2) + Math.pow(233 - phys.padY, 2)) < 233);
-    assert.ok(Math.sqrt(Math.pow(phys.midRowW / 2, 2) + Math.pow(233 - (phys.padY + 38), 2)) < 233);
+    assert.ok(Math.sqrt(Math.pow(phys.midRowW / 2, 2) + Math.pow(233 - (phys.padY + 30), 2)) < 233);
   });
 });

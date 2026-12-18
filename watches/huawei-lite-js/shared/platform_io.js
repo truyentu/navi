@@ -44,8 +44,8 @@ function resolveWearEngineSdk(base) {
     (sdk && typeof sdk.Builder === 'function' ? sdk.Builder : null) ||
     (typeof Builder === 'function' ? Builder : null);
 
-  var client = base.p2pClient || null;
-  if (!client && P2pCtor) {
+  var client = base.p2pClient !== undefined ? base.p2pClient : null;
+  if (base.p2pClient === undefined && P2pCtor) {
     try {
       client = new P2pCtor();
     } catch (_eCtor) {
@@ -157,15 +157,23 @@ function createBrightnessDriver() {
       else if (policy && policy.powerMode === 'TRUE_BLACK_OLED') targetVal = BRIGHTNESS_OLED_SLEEP;
     }
     if (typeof platform.brightness.setKeepScreenOn === 'function' && lastKeepOn !== keepOn) {
+      var keepFailed = false;
       try {
-        platform.brightness.setKeepScreenOn({ keepScreenOn: keepOn });
-        lastKeepOn = keepOn;
+        platform.brightness.setKeepScreenOn({
+          keepScreenOn: keepOn,
+          fail: function () { keepFailed = true; if (lastKeepOn === keepOn) lastKeepOn = null; }
+        });
+        if (!keepFailed) lastKeepOn = keepOn;
       } catch (_e1) {}
     }
     if (typeof platform.brightness.setValue === 'function' && lastBrightness !== targetVal) {
+      var valFailed = false;
       try {
-        platform.brightness.setValue({ value: targetVal });
-        lastBrightness = targetVal;
+        platform.brightness.setValue({
+          value: targetVal,
+          fail: function () { valFailed = true; if (lastBrightness === targetVal) lastBrightness = null; }
+        });
+        if (!valFailed) lastBrightness = targetVal;
       } catch (_e2) {}
     }
   }

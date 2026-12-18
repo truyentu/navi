@@ -131,16 +131,23 @@ function createLiteNavPage(opts) {
         peerPkgName: cfg.peerPkgName, peerFingerPrint: cfg.peerFingerPrint,
         platform: cfg.platform, timers: timers, nowFn: nowFn,
         onRegistered: function (ok) {
+          if (!bridge) return;
           binder.setIfChanged(self, 'bootStatusText', ok ? 'Đã sẵn sàng · Chờ lộ trình' : 'Chưa kết nối Huawei Health');
-          if (bootCtrl) bootCtrl.markReady(ok ? 'p2p_registered' : 'p2p_failed');
+          if (bootCtrl) {
+            bootCtrl.markReady(ok ? 'p2p_registered' : 'p2p_failed');
+          } else {
+            binder.setIfChanged(self, 'bootSplashVisible', false);
+            binder.syncSplashFlags(self);
+          }
         },
         onViewUpdate: function (vm, eventTs) {
+          if (!bridge) return;
           if (bootCtrl && vm.phase !== 'IDLE') bootCtrl.markReady('frame_received');
           syncUi(self, vm, typeof eventTs === 'number' ? eventTs : nowFn(), false);
         }
       });
       bridge.start();
-      syncUi(self, bridge.getViewModel(), nowFn(), false);
+      if (bridge) syncUi(self, bridge.getViewModel(), nowFn(), false);
     },
 
     onReady: function () {
@@ -168,6 +175,7 @@ function createLiteNavPage(opts) {
 
     onHide: function () {
       isVisible = false;
+      tracker.prevShowCanvas = false;
       clearPendingPaint();
       stopTickTimer();
       renderer.resetThrottle();

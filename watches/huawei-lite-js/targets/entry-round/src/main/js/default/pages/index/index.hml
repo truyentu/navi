@@ -28,7 +28,7 @@
       <text class="link-warn" if="{{showLinkWarn}}">{{linkState}}</text>
       <text class="detach-tag" if="{{watchDetached}}">TẠM RỜI</text>
 
-      <div class="{{navLayoutClass}}" style="width: {{midRowW}}px;">
+      <div class="{{navLayoutClass}}" if="{{showNavBody}}" style="width: {{midRowW}}px;">
         <div class="{{hudColClass}}" if="{{showSpeedBefore}}">
           <div class="{{speedBoxClass}}">
             <text class="{{speedValClass}}">{{speedKph}} km/h</text>
@@ -70,6 +70,7 @@
       </div>
 
       <div class="step-list" if="{{stepListVisible}}" style="width: {{midRowW}}px;">
+        <text class="step-hdr">Lộ trình tiếp theo</text>
         <div class="step-item" for="{{steps}}" tid="id">
           <text class="step-txt">{{$item.text}}</text>
         </div>

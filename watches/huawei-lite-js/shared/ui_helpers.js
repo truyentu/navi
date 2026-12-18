@@ -137,15 +137,15 @@ function computePhysicalStage(archetype, screenW, screenH, layout, callBannerPct
     innerH = Math.max(64, screenH - 2 * padY);
     topRowW = Math.max(120, safeAreaMod.computeRoundChordWidth(diam, padY, roundPad));
     bottomBarW = Math.max(120, safeAreaMod.computeRoundChordWidth(diam, diam - padY, roundPad));
-    midRowW = Math.max(topRowW, safeAreaMod.computeRoundChordWidth(diam, padY + 38, roundPad));
+    midRowW = Math.max(topRowW, safeAreaMod.computeRoundChordWidth(diam, padY + 30, roundPad));
     canvasW = Math.min(box.w, Math.floor(midRowW * (isLand ? 0.62 : 0.60)));
-    canvasH = Math.min(box.h, Math.floor(innerH * (isLand ? 0.36 : 0.30)));
+    canvasH = Math.min(box.h, Math.floor(innerH * (isLand ? 0.27 : 0.25)));
   } else if (isLand) {
     canvasW = Math.min(box.w, Math.floor(innerW * 0.68));
-    canvasH = Math.min(box.h, Math.floor(innerH * 0.40));
+    canvasH = Math.min(box.h, Math.floor(innerH * 0.32));
   } else {
     canvasW = Math.min(box.w, innerW);
-    canvasH = Math.min(box.h, Math.floor(innerH * 0.33));
+    canvasH = Math.min(box.h, Math.floor(innerH * 0.28));
   }
   var pct = typeof callBannerPct === 'number' && callBannerPct >= 35 && callBannerPct <= 40 ? callBannerPct : 38;
   return {
