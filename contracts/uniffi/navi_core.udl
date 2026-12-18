@@ -1,0 +1,160 @@
+// Frozen Tier-0 UniFFI contract v1.0.0 between Shared Rust Core and Native Shells.
+// Append-only after freeze; changes require ADR + CONTRACTS_SHA256 update by AG-0.
+
+namespace navi_core {
+  [Throws=NaviError]
+  bytes encode_uwp_frame(UwpFrame frame);
+  [Throws=NaviError]
+  UwpFrame decode_uwp_frame(bytes raw);
+  [Throws=NaviError]
+  sequence<GeoPoint> parse_share_link(string raw_url);
+  string normalize_vn_query(string raw_query);
+};
+
+[Error]
+enum NaviError {
+  "RouteNoPath", "NetServerError", "NetRateLimited", "NetTimeout", "NetTlsOrHttpError",
+  "BleAuthKeyRejected", "BleAuthKeyMasked", "BleSessionHeldByCompanion",
+  "BleQueueFull", "BleInstallPrepareTimeout", "WatchAppOutdated", "WatchMapRenderError",
+  "InvalidUwpFrame", "InvalidDeviceProfile", "InvalidBleInput",
+  "OfflinePackCorrupt", "AuthSessionExpired"
+};
+
+enum TravelMode { "Motorcycle", "Car", "Walk" };
+enum TripState { "Idle", "Routing", "Navigating", "Arrived" };
+enum TxPriority { "P0Critical", "P1LatestTelemetry", "P2PreemptibleMap" };
+enum HapticPreset { "Off", "Full", "DriverFocus", "SpeedCamOnly" };
+
+dictionary GeoPoint { f64 lat; f64 lon; };
+dictionary UwpFrame { u8 msg_type; u8 seq; u8 flags; bytes payload; };
+dictionary TxPacket { TxPriority priority; u8 seq; bytes wire_bytes; };
+dictionary SessionConfig { string api_base_url; string device_token; string device_profile_json; };
+dictionary WatchAction { u16 trip_id; u8 event_type; u16 param1; u16 param2; u8 watch_bat_pct; u8 rssi_neg; };
+dictionary RegulationNotice { string code; u8 severity; string summary_vi; boolean active_now; };
+dictionary RouteStep { u8 maneuver_id; u8 roundabout_exit; u32 distance_m; string street_name; GeoPoint location; };
+dictionary RoutePlanResult { sequence<RouteCandidate> candidates; boolean served_offline; };
+dictionary PersonalPinInput { f64 lat; f64 lon; u8 cam_type; u8? speed_limit_kph; u16? heading_deg; };
+
+dictionary RouteRequest {
+  GeoPoint origin;
+  GeoPoint destination;
+  sequence<GeoPoint> via_points;
+  TravelMode mode;
+  boolean prefer_main_roads;
+  u16? heading_deg;
+  boolean allow_offline_fallback;
+};
+
+dictionary RouteCandidate {
+  u32 index;
+  u32 distance_m;
+  u32 duration_s;
+  string polyline6;
+  sequence<RouteStep> steps;
+  boolean has_last_mile_walk;
+  u16 last_mile_walk_m;
+  boolean used_offline_engine;
+  sequence<RegulationNotice> regulations;
+};
+
+dictionary SensorSample {
+  u64 timestamp_ms;
+  f64 lat;
+  f64 lon;
+  f32 accuracy_m;
+  f32? doppler_speed_mps;
+  f32? bearing_deg;
+  f32? accel_var;
+  f32? gyro_norm;
+  f32? pressure_hpa;
+};
+
+dictionary TripSnapshot {
+  TripState state;
+  u16 trip_id;
+  f64 snapped_lat;
+  f64 snapped_lon;
+  u16 heading_deg;
+  u16 speed_kph_x10;
+  u8 speed_limit_kph;
+  boolean speed_limit_verified;
+  u8 cam_type;
+  u16 cam_dist_m;
+  u8 zone_flags;
+  u8 maneuver_id;
+  u32 maneuver_dist_m;
+  u16 eta_min;
+  u16 total_rem_hm;
+  string street_name;
+  boolean watch_detached;
+};
+
+dictionary CallAlertInput {
+  u16 call_id;
+  u8 app_id;
+  string caller_name;
+  boolean is_ringing;
+  boolean is_ended;
+  boolean is_video_call;
+};
+
+dictionary HapticSettings {
+  HapticPreset preset;
+  boolean master_enabled;
+  boolean turns_enabled;
+  boolean speedcam_enabled;
+  boolean overspeed_enabled;
+  boolean calls_enabled;
+  u8 strength_level;
+  u8 cooldown_s;
+};
+
+dictionary BleV2Step2Verification {
+  boolean matched;
+  u32? matched_candidate_idx;
+  bytes? session_enc_key;
+  bytes? session_dec_key;
+};
+
+interface NaviCoreSession {
+  [Throws=NaviError]
+  constructor(SessionConfig config);
+  void set_device_token(string device_token);
+  [Throws=NaviError]
+  void load_device_profile(string device_profile_json);
+  [Throws=NaviError]
+  void mount_offline_pack(string pack_path);
+  [Throws=NaviError]
+  RoutePlanResult plan_route(RouteRequest req);
+  [Throws=NaviError]
+  u16 start_trip(u32 route_index);
+  void stop_trip();
+  u16 start_free_ride();
+  TripSnapshot get_trip_snapshot();
+  void push_sensor_sample(SensorSample sample);
+  void push_incoming_call(CallAlertInput call);
+  void set_haptic_settings(HapticSettings settings);
+  void add_personal_pin(PersonalPinInput pin);
+  sequence<RegulationNotice> check_route_regulations(string polyline6, i64 epoch_sec);
+  [Throws=NaviError]
+  WatchAction? handle_watch_bytes(bytes raw_frame);
+  TxPacket? poll_next_tx_frame(u64 now_ms);
+  void ack_tx_frame(u8 seq, u64 now_ms);
+  [Throws=NaviError]
+  bytes pack_vector_frame(u16 scale_cm, string polyline6);
+  [Throws=NaviError]
+  sequence<bytes> pack_micro_bitmap(u16 trip_id, u8 bitmap_id, u8 width, u8 height, bytes png_bytes);
+  [Throws=NaviError]
+  bytes ble_v2_start_auth(bytes phone_nonce_16);
+  [Throws=NaviError]
+  BleV2Step2Verification ble_v2_verify_step2_candidates(
+    bytes phone_nonce_16, bytes watch_nonce_16, bytes watch_hmac_32, sequence<bytes> candidate_keys
+  );
+  [Throws=NaviError]
+  bytes ble_v2_build_step3(u32 least_privilege_capability, string phone_name);
+  [Throws=NaviError]
+  bytes ble_v2_encrypt_frame(bytes plaintext);
+  [Throws=NaviError]
+  bytes ble_v2_decrypt_frame(bytes ciphertext);
+  boolean ble_v2_should_yield_idle(u64 now_ms);
+};

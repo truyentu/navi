@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://navi.vn/contracts/profiles/device_profile.schema.json",
+  "title": "Navi2 Immutable Watch DeviceProfile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "model_id",
+    "vendor",
+    "archetype",
+    "resolution",
+    "corner_radius_px",
+    "min_map_app_ver",
+    "transport",
+    "render",
+    "power",
+    "haptic",
+    "quirks"
+  ],
+  "properties": {
+    "model_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+\\.[a-z0-9_]+$"
+    },
+    "vendor": {
+      "type": "string",
+      "enum": ["xiaomi_vela", "huawei_lite", "huawei_full", "amazfit_zeppos", "garmin_ciq", "wearos"]
+    },
+    "archetype": {
+      "type": "string",
+      "enum": ["ROUND", "RECT", "RECT_NARROW", "CAPSULE", "LANDSCAPE_MOUNT"]
+    },
+    "resolution": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "integer", "minimum": 120, "maximum": 1024 }
+    },
+    "corner_radius_px": { "type": "integer", "minimum": 0, "maximum": 256 },
+    "dpr": { "type": "number", "minimum": 1.0, "maximum": 4.0 },
+    "ram_budget_kb": { "type": "integer", "minimum": 64, "maximum": 1048576 },
+    "supported_platforms": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["ios", "android"] }
+    },
+    "min_map_app_ver": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "artifact_target": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "pinned_rpk_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "pinned_artifact_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "transport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_msg_bytes", "force_unlock_ms"],
+      "properties": {
+        "max_msg_bytes": { "type": "integer", "minimum": 64, "maximum": 8192 },
+        "ble_chunk_bytes": { "type": "integer", "minimum": 20, "maximum": 1024 },
+        "force_unlock_ms": { "type": "integer", "minimum": 100, "maximum": 5000 },
+        "ack_window": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "encoding": { "type": "string", "enum": ["RAW_BINARY", "BASE64_WRAP", "FLAT_INT32_ARRAY"] },
+        "base64_max_chars": { "type": "integer", "minimum": 128, "maximum": 4096 }
+      }
+    },
+    "render": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tier"],
+      "properties": {
+        "tier": { "type": "string", "enum": ["TEXT_ONLY", "VECTOR_CANVAS", "MICRO_BITMAP_PARTIAL"] },
+        "partial_viewport_portrait": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 64, "maximum": 240 }
+        },
+        "partial_viewport_landscape": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 64, "maximum": 240 }
+        },
+        "max_png_bytes": { "type": "integer", "minimum": 512, "maximum": 4096 },
+        "long_straight_freeze_m": { "type": "integer", "minimum": 200, "maximum": 5000 },
+        "active_map_refresh_s": { "type": "integer", "minimum": 1, "maximum": 15 },
+        "max_vector_pts": { "type": "integer", "minimum": 0, "maximum": 90 },
+        "vector_refresh_hz": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "supports_landscape_mount": { "type": "boolean" }
+      }
+    },
+    "power": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default_sleep_mode", "keep_screen_on"],
+      "properties": {
+        "default_sleep_mode": {
+          "type": "string",
+          "enum": ["ALWAYS_ON", "AUTO_ECO", "DIM_SLEEP", "TRUE_BLACK_OLED"]
+        },
+        "keep_screen_on": { "type": "boolean" },
+        "accel_wake_interval_ms": { "type": "integer", "minimum": 100, "maximum": 1000 },
+        "zepp_drop_wrist_duration_ms": { "type": "integer", "minimum": 0, "maximum": 60000 },
+        "backlight_timeout_s": { "type": "integer", "minimum": 5, "maximum": 300 }
+      }
+    },
+    "haptic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["driver"],
+      "properties": {
+        "driver": { "type": "string", "enum": ["HW_SEQUENCE", "SETTIMEOUT_EMULATION"] },
+        "cooldown_s": { "type": "integer", "minimum": 15, "maximum": 120 }
+      }
+    },
+    "quirks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "single_ble_session_conflict_mifitness": { "type": "boolean" },
+        "cn_fw_ascii_fallback_opt": { "type": "boolean" },
+        "ios_ble_v2_supported": { "type": "boolean" },
+        "has_gyro": { "type": "boolean" },
+        "screen_window": { "type": "string", "pattern": "^[1-9][0-9]{2,3}\\*[1-9][0-9]{2,3}$", "not": { "const": "480*408" } },
+        "zepp_device_source": { "type": "integer", "minimum": 1 },
+        "garmin_low_mem": { "type": "boolean" },
+        "huawei_lite_es5_only": { "type": "boolean" }
+      }
+    }
+  }
+}

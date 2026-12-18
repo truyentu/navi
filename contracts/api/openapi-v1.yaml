@@ -1,0 +1,169 @@
+openapi: 3.1.0
+info:
+  title: navi2 Backend Contract API
+  version: 1.0.0
+  summary: Frozen Tier-0 API for VN motorcycle routing (3-Tier Anti-442), search, 34-province offline packs, non-IAP trial and personal pins.
+servers: [{ url: https://api.navi.vn }]
+security: [{ deviceToken: [] }]
+paths:
+  /v1/route:
+    post:
+      operationId: computeRoute
+      summary: Compute ranked routes with alternates, anti-zigzag ranking and 3-Tier Anti-442 (35m->150m->400m + WalkLastMile).
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RouteRequest' } } } }
+      responses:
+        '200': { description: "Ranked route candidates with polyline6 and turn steps.", content: { application/json: { schema: { $ref: '#/components/schemas/RouteResponse' } } } }
+        '400': { $ref: '#/components/responses/NoPath400' }
+        '429': { $ref: '#/components/responses/RateLimited429' }
+        '503': { $ref: '#/components/responses/Unavailable503' }
+  /v1/search:
+    get:
+      operationId: searchPlaces
+      summary: Vietnamese search supporting d/đ folding, multi-slash alleys and 63<->34 provinces.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 160 } }
+        - { name: lat, in: query, schema: { type: number, minimum: -90, maximum: 90 } }
+        - { name: lon, in: query, schema: { type: number, minimum: -180, maximum: 180 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 5 } }
+        - { name: include_legacy_63, in: query, schema: { type: boolean, default: true } }
+      responses:
+        '200': { description: "Matching VN places.", content: { application/json: { schema: { $ref: '#/components/schemas/SearchResponse' } } } }
+        '429': { $ref: '#/components/responses/RateLimited429' }
+        '503': { $ref: '#/components/responses/Unavailable503' }
+  /v1/packs/manifest:
+    get:
+      operationId: getOfflinePacksManifest
+      summary: List signed 34-province offline packs (0.25-deg grid + FTS5 + SpeedCam delta) on R2.
+      responses:
+        '200': { description: "Signed pack manifest.", content: { application/json: { schema: { $ref: '#/components/schemas/PackManifest' } } } }
+  /v1/auth/trial:
+    post:
+      operationId: startNonIapTrial
+      summary: Activate frictionless 7-day non-IAP trial bound to account + device_id (no Play Integrity lock).
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TrialRequest' } } } }
+      responses:
+        '200': { description: "Active trial token.", content: { application/json: { schema: { $ref: '#/components/schemas/AuthTokenResponse' } } } }
+        '429': { $ref: '#/components/responses/RateLimited429' }
+  /v1/auth/refresh:
+    post:
+      operationId: refreshAuthSession
+      summary: Silent refresh token rotation preventing dead-end auth prompts.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [refresh_token], properties: { refresh_token: { type: string, minLength: 1 } } } } } }
+      responses:
+        '200': { description: "Renewed token pair.", content: { application/json: { schema: { $ref: '#/components/schemas/AuthTokenResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized401' }
+  /v1/entitlements:
+    get:
+      operationId: getEntitlements
+      security: [{ bearerAuth: [], deviceToken: [] }]
+      summary: Cross-platform account entitlement sync compliant with multiplatform store rules.
+      responses:
+        '200': { description: "Entitlement state.", content: { application/json: { schema: { $ref: '#/components/schemas/EntitlementResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized401' }
+  /v1/pins:
+    post:
+      operationId: submitPersonalPin
+      security: [{ bearerAuth: [], deviceToken: [] }]
+      summary: Submit 1-tap camera/zone pin to community moderation queue (already active locally).
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PinRequest' } } } }
+      responses:
+        '201': { description: "Queued for community moderation." }
+        '401': { $ref: '#/components/responses/Unauthorized401' }
+        '429': { $ref: '#/components/responses/RateLimited429' }
+  /v1/speedcams/delta:
+    get:
+      operationId: getSpeedcamDelta
+      summary: Fetch weekly signed local speedcam & Decree 168 regulation delta (<500KB).
+      parameters: [{ name: since_ver, in: query, schema: { type: string } }]
+      responses:
+        '200': { description: "Signed delta descriptor.", content: { application/json: { schema: { $ref: '#/components/schemas/SignedPayload' } } } }
+  /v1/config/device-overrides:
+    get:
+      operationId: getDeviceProfileOverrides
+      summary: Fetch Ed25519-signed remote DeviceProfile overrides for (model_id, fw_ver).
+      parameters:
+        - { name: model_id, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: fw_ver, in: query, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        '200': { description: "Signed override payload.", content: { application/json: { schema: { $ref: '#/components/schemas/SignedPayload' } } } }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+    deviceToken: { type: apiKey, in: header, name: X-Device-Token, description: "CGNAT-safe per-device rate-limit token" }
+  responses:
+    NoPath400: { description: "No navigable path after 3-Tier Anti-442 (error_code=ROUTE_NO_PATH, upstream_code=442, fallback_offline=false).", content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+    Unauthorized401: { description: "Auth session expired (error_code=AUTH_SESSION_EXPIRED).", content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+    RateLimited429: { description: "CGNAT-safe device-token rate limit exceeded (fallback_offline=true).", content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+    Unavailable503: { description: "Service unavailable (client falls back offline <200ms).", content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+  schemas:
+    ApiError:
+      type: object
+      required: [error_code, retryable, fallback_offline]
+      properties:
+        error_code: { type: string, minLength: 1, description: "Canonical code from contracts/errors/error_catalog.json" }
+        upstream_code: { type: integer, description: "Optional upstream routing status code (e.g. 442 for ROUTE_NO_PATH)" }
+        retryable: { type: boolean }
+        fallback_offline: { type: boolean }
+        retry_after_s: { type: integer, minimum: 0 }
+    GeoPoint: { type: object, required: [lat, lon], properties: { lat: { type: number, minimum: -90, maximum: 90 }, lon: { type: number, minimum: -180, maximum: 180 } } }
+    SignedPayload:
+      type: object
+      required: [version, sha256, ed25519_sig, url_or_json]
+      properties: { version: { type: string, minLength: 1 }, sha256: { type: string, pattern: '^[0-9a-f]{64}$' }, ed25519_sig: { type: string, minLength: 1 }, url_or_json: { type: string, minLength: 1 } }
+    TrialRequest:
+      type: object
+      required: [device_id, platform]
+      properties: { device_id: { type: string, minLength: 8, maxLength: 128 }, account_id: { type: string, minLength: 1, maxLength: 128 }, platform: { type: string, enum: [ios, android_gms, android_direct, android_appgallery] } }
+    RouteRequest:
+      type: object
+      required: [origin, destination, mode]
+      properties:
+        origin: { $ref: '#/components/schemas/GeoPoint' }
+        destination: { $ref: '#/components/schemas/GeoPoint' }
+        via_points: { type: array, items: { $ref: '#/components/schemas/GeoPoint' }, maxItems: 20 }
+        mode: { type: string, enum: [motorcycle, car, walk] }
+        alternates: { type: integer, minimum: 0, maximum: 2, default: 2 }
+        prefer_main_roads: { type: boolean, default: false }
+        heading_deg: { type: integer, minimum: 0, maximum: 359 }
+        heading_tolerance_deg: { type: integer, minimum: 15, maximum: 90, default: 60 }
+        search_radius_m: { type: integer, minimum: 15, maximum: 500, default: 35 }
+        anti_442_tier: { type: integer, minimum: 1, maximum: 3, default: 1 }
+    RouteStep:
+      type: object
+      required: [maneuver_id, distance_m, street_name, location]
+      properties: { maneuver_id: { type: integer, minimum: 0, maximum: 15 }, roundabout_exit: { type: integer, minimum: 0, maximum: 8, default: 0 }, distance_m: { type: integer, minimum: 0 }, street_name: { type: string }, location: { $ref: '#/components/schemas/GeoPoint' } }
+    RouteResponse:
+      type: object
+      required: [routes]
+      properties:
+        routes:
+          type: array
+          items:
+            type: object
+            required: [distance_m, duration_s, polyline6, steps]
+            properties:
+              distance_m: { type: integer, minimum: 0 }
+              duration_s: { type: integer, minimum: 0 }
+              polyline6: { type: string, minLength: 1, description: "Encoded polyline with 1e-6 degree precision" }
+              steps: { type: array, items: { $ref: '#/components/schemas/RouteStep' } }
+              has_last_mile_walk: { type: boolean, default: false }
+              last_mile_walk_m: { type: integer, minimum: 0, default: 0 }
+    SearchResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { type: object, required: [id, name, province_34, lat, lon], properties: { id: { type: string, minLength: 1 }, name: { type: string, minLength: 1 }, province_34: { type: string, minLength: 1 }, legacy_province_63: { type: string }, lat: { type: number, minimum: -90, maximum: 90 }, lon: { type: number, minimum: -180, maximum: 180 } } }
+    PackManifest:
+      type: object
+      required: [release_id, packs, ed25519_sig]
+      properties:
+        release_id: { type: string, minLength: 1 }
+        ed25519_sig: { type: string, minLength: 1 }
+        packs:
+          type: array
+          items: { type: object, required: [pack_id, province_code, size_bytes, sha256, r2_url], properties: { pack_id: { type: string, minLength: 1 }, province_code: { type: string, minLength: 1 }, size_bytes: { type: integer, minimum: 1 }, sha256: { type: string, pattern: '^[0-9a-f]{64}$' }, r2_url: { type: string, format: uri } } }
+    AuthTokenResponse: { type: object, required: [access_token, refresh_token], properties: { access_token: { type: string, minLength: 1 }, refresh_token: { type: string, minLength: 1 }, trial_expires_at: { type: [string, 'null'], format: date-time } } }
+    EntitlementResponse: { type: object, required: [tier, active_until], properties: { tier: { type: string, enum: [free, trial, pro] }, active_until: { type: [string, 'null'], format: date-time } } }
+    PinRequest: { type: object, required: [lat, lon, cam_type], properties: { lat: { type: number, minimum: -90, maximum: 90 }, lon: { type: number, minimum: -180, maximum: 180 }, cam_type: { type: integer, minimum: 1, maximum: 4 }, zone_flag_bit: { type: integer, minimum: 0, maximum: 5 }, speed_limit_kph: { type: integer, minimum: 10, maximum: 120 }, heading_deg: { type: integer, minimum: 0, maximum: 359 } } }

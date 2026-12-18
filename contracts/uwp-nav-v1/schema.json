@@ -1,0 +1,169 @@
+{
+  "schema_version": "1.0.0",
+  "protocol": "UWP-NAV",
+  "version": 1,
+  "endian": "little",
+  "magic_ver": "0xA1",
+  "header_bytes": 4,
+  "header_fields": ["magic_ver", "msg_type", "seq", "flags"],
+  "crc8": {
+    "algorithm": "CRC-8/CCITT",
+    "poly": "0x07",
+    "init": "0x00",
+    "ref_in": false,
+    "ref_out": false,
+    "xor_out": "0x00",
+    "check_123456789": "0xF4",
+    "scope": "bytes[0..len-1)"
+  },
+  "enums": {
+    "vendor_id": {"1": "XiaomiVela", "2": "AmazfitZepp", "3": "HuaweiLite", "4": "HuaweiFull", "5": "GarminCIQ", "6": "WearOS"},
+    "form_factor": {"0": "Round", "1": "Rect", "2": "Capsule"},
+    "cam_type": {"0": "None", "1": "SpeedCam", "2": "RedLightCam", "3": "NoTurnOrLaneCam", "4": "PoliceZone"},
+    "maneuver_id": {
+      "0": "None", "1": "Straight", "2": "SlightL", "3": "Left", "4": "SharpL",
+      "5": "SlightR", "6": "Right", "7": "SharpR", "8": "UTurnL", "9": "UTurnR",
+      "10": "RoundaboutExit", "11": "KeepL", "12": "KeepR", "13": "Merge", "14": "Arrive", "15": "WalkLastMile"
+    },
+    "haptic_code": {
+      "0": "None", "1": "PreTurn200m", "2": "TurnLeft", "3": "TurnRight", "4": "UTurn",
+      "5": "SpeedCamAlert", "6": "OverSpeed", "7": "OffRoute", "8": "Arrived", "9": "LinkLost", "10": "IncomingCallLoop"
+    },
+    "watch_event_type": {
+      "1": "ReportSpeedCam", "2": "ZoomIn", "3": "ZoomOut", "4": "ToggleHeadingUp", "5": "NextStop",
+      "6": "AckBitmapChunk", "7": "Ping", "8": "StopNav", "9": "WatchDetached", "10": "ResyncTrip",
+      "11": "MediaPlayPause", "12": "MediaNext", "13": "MediaPrev", "14": "MediaVolUp", "15": "MediaVolDown",
+      "16": "ToggleMapHud", "17": "MuteCallAlert", "18": "SwitchWatchStyle", "19": "MapRenderError"
+    },
+    "call_app_id": {"1": "Zalo", "2": "Messenger", "3": "Telegram", "4": "Viber", "5": "WhatsApp", "6": "PhoneCall"},
+    "bitmap_fmt": {"1": "PNG_INDEXED_4C", "2": "PNG_INDEXED_16C", "3": "RLE_4C"}
+  },
+  "packets": {
+    "0x01": {
+      "name": "DeviceCapabilities",
+      "direction": "bidirectional",
+      "priority": "P0",
+      "fixed_bytes": 24,
+      "fields": [
+        {"name": "header", "offset": 0, "type": "u8[4]", "bytes": 4},
+        {"name": "vendor_id", "offset": 4, "type": "u8", "bytes": 1, "min": 1, "max": 6},
+        {"name": "form_factor", "offset": 5, "type": "u8", "bytes": 1, "min": 0, "max": 2},
+        {"name": "screen_w", "offset": 6, "type": "u16", "bytes": 2, "min": 120},
+        {"name": "screen_h", "offset": 8, "type": "u16", "bytes": 2, "min": 120},
+        {"name": "corner_radius_px", "offset": 10, "type": "u8", "bytes": 1},
+        {"name": "max_app_ram_kb", "offset": 11, "type": "u16", "bytes": 2},
+        {"name": "max_msg_bytes", "offset": 13, "type": "u16", "bytes": 2},
+        {"name": "cap_flags", "offset": 15, "type": "u16", "bytes": 2,
+          "bits": ["CAP_VECTOR_CANVAS", "CAP_MICRO_BITMAP", "CAP_HW_HAPTIC_SEQ", "CAP_KEEP_SCREEN_ON",
+                   "CAP_VN_UTF8_NATIVE", "CAP_BI_DIR_ACTION", "CAP_AOD_SAFE_WAKE", "CAP_LANDSCAPE_MOUNT"]},
+        {"name": "color_depth_bits", "offset": 17, "type": "u8", "bytes": 1, "enum": [1, 4, 16]},
+        {"name": "max_vector_pts", "offset": 18, "type": "u8", "bytes": 1, "max": 90},
+        {"name": "watch_app_ver", "offset": 19, "type": "u32", "bytes": 4, "encoding": "(major<<16)|(minor<<8)|patch"},
+        {"name": "crc8", "offset": 23, "type": "u8", "bytes": 1}
+      ]
+    },
+    "0x02": {
+      "name": "NavTelemetry",
+      "direction": "phone_to_watch",
+      "priority": "P1_LATEST_ONLY",
+      "min_bytes": 31,
+      "max_bytes": 64,
+      "state_flags_bits": ["nav_active", "off_route", "in_tunnel", "arrived", "speed_exceeded", "wake_screen_now", "gps_weak", "speed_limit_verified"],
+      "fields": [
+        {"name": "header", "offset": 0, "type": "u8[4]", "bytes": 4},
+        {"name": "trip_id", "offset": 4, "type": "u16", "bytes": 2},
+        {"name": "ts_delta_ms", "offset": 6, "type": "u16", "bytes": 2},
+        {"name": "speed_kph_x10", "offset": 8, "type": "u16", "bytes": 2},
+        {"name": "speed_limit_kph", "offset": 10, "type": "u8", "bytes": 1},
+        {"name": "cam_type", "offset": 11, "type": "u8", "bytes": 1, "min": 0, "max": 4},
+        {"name": "cam_dist_m", "offset": 12, "type": "u16", "bytes": 2},
+        {"name": "maneuver_id", "offset": 14, "type": "u8", "bytes": 1, "min": 0, "max": 15},
+        {"name": "roundabout_exit", "offset": 15, "type": "u8", "bytes": 1, "min": 0, "max": 8},
+        {"name": "maneuver_dist_m", "offset": 16, "type": "u32", "bytes": 4},
+        {"name": "eta_min", "offset": 20, "type": "u16", "bytes": 2},
+        {"name": "total_rem_hm", "offset": 22, "type": "u16", "bytes": 2},
+        {"name": "heading_deg", "offset": 24, "type": "u16", "bytes": 2, "min": 0, "max": 359},
+        {"name": "haptic_code", "offset": 26, "type": "u8", "bytes": 1, "min": 0, "max": 10},
+        {"name": "next_maneuver_id", "offset": 27, "type": "u8", "bytes": 1, "min": 0, "max": 15},
+        {"name": "zone_flags", "offset": 28, "type": "u8", "bytes": 1,
+          "bits": ["residential_zone", "no_left_turn", "no_right_turn", "no_overtaking", "odd_even_parking_ban", "peak_hour_ban", "eco_hud_mode", "reserved"]},
+        {"name": "street_len", "offset": 29, "type": "u8", "bytes": 1, "max": 33},
+        {"name": "street_utf8", "offset": 30, "type": "utf8", "max_bytes": 33},
+        {"name": "crc8", "offset": "30+street_len", "type": "u8", "bytes": 1}
+      ]
+    },
+    "0x03": {
+      "name": "VectorPolylineFrame",
+      "direction": "phone_to_watch",
+      "priority": "P2_PREEMPTIBLE",
+      "min_bytes": 14,
+      "max_bytes": 600,
+      "flags_bits": ["heading_up_hint"],
+      "fields": [
+        {"name": "header", "offset": 0, "type": "u8[4]", "bytes": 4},
+        {"name": "scale_cm_per_unit", "offset": 4, "type": "u16", "bytes": 2, "min": 1},
+        {"name": "origin_dx_m", "offset": 6, "type": "i16", "bytes": 2},
+        {"name": "origin_dy_m", "offset": 8, "type": "i16", "bytes": 2},
+        {"name": "route_pt_count", "offset": 10, "type": "u8", "bytes": 1, "max": 90},
+        {"name": "side_seg_count", "offset": 11, "type": "u8", "bytes": 1, "max": 40},
+        {"name": "poi_count", "offset": 12, "type": "u8", "bytes": 1, "max": 6},
+        {"name": "route_pts", "offset": 13, "type": "i8[2*N]", "range": [-127, 127]},
+        {"name": "side_segs", "offset": "13+2*N", "type": "i8[4*M]", "range": [-127, 127]},
+        {"name": "pois", "offset": "13+2*N+4*M", "type": "(i8,i8,u8)[K]", "range": [-127, 127], "type_enum": "cam_type"},
+        {"name": "crc8", "offset": "last", "type": "u8", "bytes": 1}
+      ]
+    },
+    "0x04": {
+      "name": "MicroBitmapChunk",
+      "direction": "phone_to_watch",
+      "priority": "P2_PREEMPTIBLE",
+      "min_bytes": 14,
+      "max_bytes": 693,
+      "max_chunk_bytes": 680,
+      "fields": [
+        {"name": "header", "offset": 0, "type": "u8[4]", "bytes": 4},
+        {"name": "trip_id", "offset": 4, "type": "u16", "bytes": 2},
+        {"name": "bitmap_id", "offset": 6, "type": "u8", "bytes": 1},
+        {"name": "chunk_idx", "offset": 7, "type": "u8", "bytes": 1},
+        {"name": "chunk_total", "offset": 8, "type": "u8", "bytes": 1, "min": 1},
+        {"name": "width", "offset": 9, "type": "u8", "bytes": 1, "min": 1},
+        {"name": "height", "offset": 10, "type": "u8", "bytes": 1, "min": 1},
+        {"name": "fmt", "offset": 11, "type": "u8", "bytes": 1, "min": 1, "max": 3},
+        {"name": "chunk_data", "offset": 12, "type": "bytes", "min_bytes": 1, "max_bytes": 680},
+        {"name": "crc8", "offset": "last", "type": "u8", "bytes": 1}
+      ]
+    },
+    "0x05": {
+      "name": "WatchEvent",
+      "direction": "watch_to_phone",
+      "priority": "P0",
+      "fixed_bytes": 14,
+      "fields": [
+        {"name": "header", "offset": 0, "type": "u8[4]", "bytes": 4},
+        {"name": "trip_id", "offset": 4, "type": "u16", "bytes": 2},
+        {"name": "event_type", "offset": 6, "type": "u8", "bytes": 1, "min": 1, "max": 19},
+        {"name": "param1", "offset": 7, "type": "u16", "bytes": 2},
+        {"name": "param2", "offset": 9, "type": "u16", "bytes": 2},
+        {"name": "watch_bat_pct", "offset": 11, "type": "u8", "bytes": 1, "min": 0, "max": 100},
+        {"name": "rssi_neg", "offset": 12, "type": "u8", "bytes": 1},
+        {"name": "crc8", "offset": 13, "type": "u8", "bytes": 1}
+      ]
+    },
+    "0x06": {
+      "name": "CallAlert",
+      "direction": "phone_to_watch",
+      "priority": "P0",
+      "min_bytes": 9,
+      "max_bytes": 56,
+      "call_flags_bits": ["ringing_loop", "call_ended_or_answered", "is_video_call"],
+      "fields": [
+        {"name": "header", "offset": 0, "type": "u8[4]", "bytes": 4},
+        {"name": "call_id", "offset": 4, "type": "u16", "bytes": 2},
+        {"name": "app_id", "offset": 6, "type": "u8", "bytes": 1, "min": 1, "max": 6},
+        {"name": "caller_len", "offset": 7, "type": "u8", "bytes": 1, "max": 47},
+        {"name": "caller_utf8", "offset": 8, "type": "utf8", "max_bytes": 47},
+        {"name": "crc8", "offset": "8+caller_len", "type": "u8", "bytes": 1}
+      ]
+    }
+  }
+}

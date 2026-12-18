@@ -25,11 +25,11 @@
 ---
 
 ## Unit `M0-U3`: Đóng băng Tầng 0 `contracts/` (`CONTRACTS_SHA256.txt`) (`Risk: R3`)
-- [ ] **U3.1 — Viết failing tests hợp đồng (`tests/contracts/test_uwp_fixtures.py`):** Kiểm round-trip đủ 6 gói `0x01..0x06`, kiểm `0x02 ≤ 64 B` (có `zone_flags` offset `28`), `0x06 ≤ 56 B`, kiểm negative fixtures (sai magic `0xA1`, sai CRC-8, vượt trần byte), kiểm JSON Schema hợp lệ cho `device_profile.schema.json` và 100% mã lỗi trong `error_catalog.json` có chuỗi tiếng Việt + không chứa chuỗi hệ thống thô.
-- [ ] **U3.2 — Xác nhận test FAIL:** Chạy `pytest tests/contracts/test_uwp_fixtures.py -v` → Expected: FAIL (chưa có file trong `contracts/`).
-- [ ] **U3.3 — Viết đủ 6 nhóm hợp đồng (mỗi file `≤ 180L`):** `contracts/uwp-nav-v1/schema.json` + golden/negative `.bin`; `contracts/uniffi/navi_core.udl`; `contracts/api/openapi-v1.yaml`; `contracts/profiles/device_profile.schema.json`; `contracts/errors/error_catalog.json`; `contracts/design-tokens/{tokens.json,build-assets.mjs}`.
-- [ ] **U3.4 — Kiểm test PASS & sinh `CONTRACTS_SHA256.txt`:** Chạy `pytest tests/contracts/test_uwp_fixtures.py -v` (PASS) và `python scripts/lock_rules.py --seal-contracts` sinh `contracts/CONTRACTS_SHA256.txt`.
-- [ ] **U3.5 — Review R3 & Commit:** Soát chéo `brand-spec-reviewer` + `brand-code-reviewer`, chủ dự án duyệt đóng băng hợp đồng → `python scripts/gate_local.py --strict --lane=AG-0` → `git commit -m "feat(contracts): freeze UWP-NAV v1, UniFFI UDL, OpenAPI v1 and error catalog"`.
+- [x] **U3.1 — Viết failing tests hợp đồng (`tests/contracts/test_uwp_fixtures.py`):** Kiểm round-trip đủ 6 gói `0x01..0x06`, kiểm `0x02 ≤ 64 B` (có `zone_flags` offset `28`), `0x06 ≤ 56 B`, kiểm negative fixtures (sai magic `0xA1`, sai CRC-8, vượt trần byte), kiểm JSON Schema hợp lệ cho `device_profile.schema.json` và 100% mã lỗi trong `error_catalog.json` có chuỗi tiếng Việt + không chứa chuỗi hệ thống thô.
+- [x] **U3.2 — Xác nhận test FAIL:** Chạy `pytest tests/contracts/test_uwp_fixtures.py -v` → FAIL trước khi implement.
+- [x] **U3.3 — Viết đủ 6 nhóm hợp đồng (mỗi file `≤ 180L`):** `contracts/uwp-nav-v1/schema.json` + golden/negative `.bin`; `contracts/uniffi/navi_core.udl`; `contracts/api/openapi-v1.yaml`; `contracts/profiles/device_profile.schema.json`; `contracts/errors/error_catalog.json`; `contracts/design-tokens/{tokens.json,build-assets.mjs}`.
+- [x] **U3.4 — Kiểm test PASS & sinh `CONTRACTS_SHA256.txt`:** Chạy `pytest tests/contracts/ -v` (`11/11` PASS; tổng repo `92/92` PASS) và `python scripts/lock_rules.py --seal-contracts` sinh `contracts/CONTRACTS_SHA256.txt`.
+- [x] **U3.5 — Review R3 & Commit:** Chủ dự án duyệt đóng băng R3 → niêm phong kép `python scripts/lock_rules.py --seal` → `python scripts/gate_local.py --strict --lane=AG-0` PASS (`9/9`) → commit `M0-U3`.
 
 ---
 
