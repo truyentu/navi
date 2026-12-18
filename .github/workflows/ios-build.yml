@@ -1,0 +1,377 @@
+name: navi2 iOS & XCFramework Build (macOS 15)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "main"
+      - "lane/mobile-ios"
+      - "lane/mobile-ios/**"
+      - "lane/core-rust"
+      - "lane/core-rust/**"
+    paths:
+      - ".github/workflows/ios-build.yml"
+      - "mobile-ios/**"
+      - "adapters/xiaomi-ios-blev2/**"
+      - "adapters/huawei-wearengine-ios/**"
+      - "sim-mock/navi-mock-core/SwiftStub/**"
+      - "core-rust/**"
+      - "profiles/**"
+      - "contracts/uwp-nav-v1/**"
+      - "contracts/uniffi/**"
+      - "contracts/errors/**"
+      - "contracts/CONTRACTS_SHA256.txt"
+      - "scripts/lock_rules.py"
+  pull_request:
+    branches:
+      - "main"
+    paths:
+      - ".github/workflows/ios-build.yml"
+      - "mobile-ios/**"
+      - "adapters/xiaomi-ios-blev2/**"
+      - "adapters/huawei-wearengine-ios/**"
+      - "sim-mock/navi-mock-core/SwiftStub/**"
+      - "core-rust/**"
+      - "profiles/**"
+      - "contracts/uwp-nav-v1/**"
+      - "contracts/uniffi/**"
+      - "contracts/errors/**"
+      - "contracts/CONTRACTS_SHA256.txt"
+      - "scripts/lock_rules.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  ios-app-build-and-test:
+    name: iOS SwiftStub & Mobile App (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify sealed contracts integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/lock_rules.py --verify-contracts
+
+      - name: Verify macOS 15 Xcode toolchain & resolve iOS Simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          xcode-select -p
+          xcodebuild -version
+          swift --version
+          IPHONESIM_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          test -d "$IPHONESIM_SDK"
+          echo "IPHONESIM_SDK=$IPHONESIM_SDK" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          raw = subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "-j"], text=True
+          )
+          devices_by_rt = json.loads(raw).get("devices", {})
+          ios_runtimes = []
+          for rt, devs in devices_by_rt.items():
+              m = re.search(r"SimRuntime\.iOS-(\d+)-(\d+)(?:-(\d+))?$", rt)
+              if not m:
+                  continue
+              ver = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+              iphones = [d for d in devs if d.get("isAvailable") and "iPhone" in d.get("name", "")]
+              if iphones:
+                  ios_runtimes.append((ver, rt, iphones))
+          if not ios_runtimes:
+              print("::error::No available iOS iPhone Simulator found on macos-15", file=sys.stderr)
+              sys.exit(1)
+          ios_runtimes.sort(key=lambda item: item[0], reverse=True)
+          _, rt, iphones = ios_runtimes[0]
+          iphones.sort(key=lambda d: ("SE" in d["name"], "mini" in d["name"], d["name"]))
+          chosen = iphones[0]
+          udid = chosen["udid"]
+          if not re.fullmatch(r"[0-9A-Fa-f-]+", udid):
+              print(f"::error::Unexpected simulator UDID format: {udid}", file=sys.stderr)
+              sys.exit(1)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              fh.write(f"SIM_UDID={udid}\n")
+          print(f"[OK] Selected Simulator: {chosen['name']} ({udid}) on {rt}")
+          PY
+
+      - name: Compile SwiftStub against iOS 17 Simulator SDK & run runtime smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 -parse-as-library \
+            -module-name NaviCoreMock \
+            -sdk "$IPHONESIM_SDK" \
+            -target arm64-apple-ios17.0-simulator \
+            -emit-module -emit-module-path "$RUNNER_TEMP/NaviCoreMock.swiftmodule" \
+            -emit-library -o "$RUNNER_TEMP/libNaviCoreMock.dylib" \
+            sim-mock/navi-mock-core/SwiftStub/NaviCoreMockTypes.swift \
+            sim-mock/navi-mock-core/SwiftStub/NaviCoreMock.swift
+          echo "[OK] SwiftStub compiled & linked cleanly for arm64-apple-ios17.0-simulator"
+
+          cat > "$RUNNER_TEMP/main.swift" <<'SWIFT'
+          import Foundation
+
+          func fail(_ msg: String) -> Never {
+              fputs("[FAIL] \(msg)\n", stderr)
+              exit(1)
+          }
+
+          let fm = FileManager.default
+          let validDir = "contracts/uwp-nav-v1/fixtures/valid"
+          let validFiles = (try? fm.contentsOfDirectory(atPath: validDir)
+              .filter { $0.hasSuffix(".bin") }.sorted()) ?? []
+          guard validFiles.count == 7 else {
+              fail("Expected 7 valid UWP fixtures, found \(validFiles.count)")
+          }
+          for name in validFiles {
+              let raw = try Data(contentsOf: URL(fileURLWithPath: "\(validDir)/\(name)"))
+              let decoded = try decodeUwpFrame(raw: raw)
+              let reencoded = try encodeUwpFrame(frame: decoded)
+              guard reencoded == raw else { fail("Round-trip mismatch for \(name)") }
+          }
+
+          for bad in ["bad_crc8_0x02.bin", "bad_magic_0xa2.bin", "invalid_msg_type_0x07.bin"] {
+              let raw = try Data(contentsOf: URL(fileURLWithPath: "contracts/uwp-nav-v1/fixtures/invalid/\(bad)"))
+              do {
+                  _ = try decodeUwpFrame(raw: raw)
+                  fail("Expected invalidUwpFrame for \(bad)")
+              } catch NaviError.invalidUwpFrame {
+                  // expected
+              }
+          }
+
+          let norm = normalizeVnQuery(rawQuery: "Đường Điện Biên Phủ")
+          guard norm == "duong dien bien phu" else { fail("Unexpected normalizeVnQuery: \(norm)") }
+
+          let cfg = SessionConfig(
+              apiBaseUrl: "http://127.0.0.1:8089",
+              deviceToken: "ci-tok",
+              deviceProfileJson: #"{"model_id":"xiaomi.band9"}"#
+          )
+          let session = try NaviCoreSession(config: cfg)
+          let tid = try session.startTrip(routeIndex: 0)
+          guard tid >= 1 else { fail("Invalid tripId") }
+          session.pushSensorSample(sample: SensorSample(
+              timestampMs: 1_000, lat: 10.7769, lon: 106.7009, accuracyM: 5,
+              dopplerSpeedMps: 10, bearingDeg: 90, accelVar: 0.2, gyroNorm: 0.1, pressureHpa: 1012
+          ))
+          guard let pkt = session.pollNextTxFrame(nowMs: 1_000) else { fail("Expected telemetry packet") }
+          let pktFrame = try decodeUwpFrame(raw: pkt.wireBytes)
+          guard pktFrame.msgType == 0x02 else { fail("Expected 0x02 telemetry frame") }
+          session.stopTrip()
+          guard !session.bleV2ShouldYieldIdle(nowMs: 15_000) else { fail("Yielded before 30s") }
+          guard session.bleV2ShouldYieldIdle(nowMs: 31_000) else { fail("Did not yield at 30s") }
+
+          do {
+              _ = try session.bleV2BuildStep3(leastPrivilegeCapability: 0xFFFFFFFF, phoneName: "iPhone")
+              fail("Expected invalidBleInput for 0xFFFFFFFF")
+          } catch NaviError.invalidBleInput {
+              // expected
+          }
+
+          print("[PASS] SwiftStub smoke verified (7/7 valid UWP, 3/3 invalid envelope, VN norm, FSM & BLE guard)")
+          SWIFT
+
+          swiftc -swift-version 5 \
+            sim-mock/navi-mock-core/SwiftStub/NaviCoreMockTypes.swift \
+            sim-mock/navi-mock-core/SwiftStub/NaviCoreMock.swift \
+            "$RUNNER_TEMP/main.swift" \
+            -o "$RUNNER_TEMP/swiftstub_smoke"
+          "$RUNNER_TEMP/swiftstub_smoke"
+
+      - name: Build & test mobile-ios (fail-closed auto-discovery)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+
+          root = Path.cwd()
+          ios_dir = root / "mobile-ios"
+          sim_udid = os.environ["SIM_UDID"]
+          derived = Path(os.environ["RUNNER_TEMP"]) / "DerivedData"
+
+          swift_files = []
+          for base in (ios_dir, root / "adapters/xiaomi-ios-blev2", root / "adapters/huawei-wearengine-ios"):
+              if not base.is_dir():
+                  continue
+              for p in base.rglob("*.swift"):
+                  if not any(part in {".build", ".swiftpm", "DerivedData"} for part in p.parts):
+                      swift_files.append(p)
+
+          by_depth = lambda p: (len(p.parts), str(p))
+          workspaces = sorted(
+              (
+                  p
+                  for p in (list(ios_dir.glob("*.xcworkspace")) + list(ios_dir.glob("*/*.xcworkspace")))
+                  if p.is_dir() and not any(part.endswith(".xcodeproj") for part in p.parts)
+              ),
+              key=by_depth,
+          ) if ios_dir.is_dir() else []
+          projects = sorted(
+              (
+                  p
+                  for p in (list(ios_dir.glob("*.xcodeproj")) + list(ios_dir.glob("*/*.xcodeproj")))
+                  if p.is_dir()
+              ),
+              key=by_depth,
+          ) if ios_dir.is_dir() else []
+          packages = sorted(
+              (
+                  p
+                  for p in (list(ios_dir.glob("Package.swift")) + list(ios_dir.glob("*/Package.swift")))
+                  if p.is_file()
+              ),
+              key=by_depth,
+          ) if ios_dir.is_dir() else []
+
+          if not workspaces and not projects and not packages:
+              if swift_files:
+                  print(
+                      f"::error::Found {len(swift_files)} Swift file(s) under mobile-ios/ or iOS adapters "
+                      "without Package.swift, .xcodeproj, or .xcworkspace (fail-closed).",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+              print("[INFO] mobile-ios/ not yet populated (Wave 1 pending AG-3); SwiftStub iOS SDK verified.")
+              sys.exit(0)
+
+          cwd = root
+          list_cmd = ["xcodebuild", "-list", "-json"]
+          test_cmd = ["xcodebuild", "test"]
+          if workspaces:
+              list_cmd += ["-workspace", str(workspaces[0])]
+              test_cmd += ["-workspace", str(workspaces[0])]
+          elif projects:
+              list_cmd += ["-project", str(projects[0])]
+              test_cmd += ["-project", str(projects[0])]
+          else:
+              cwd = packages[0].parent
+
+          raw_list = subprocess.check_output(list_cmd, cwd=cwd, text=True)
+          start, end = raw_list.find("{"), raw_list.rfind("}")
+          if start < 0 or end <= start:
+              print("::error::xcodebuild -list -json returned non-JSON output", file=sys.stderr)
+              sys.exit(1)
+          info = json.loads(raw_list[start : end + 1])
+          schemes = (info.get("workspace") or info.get("project") or {}).get("schemes") or []
+          if not schemes:
+              print("::error::No Xcode schemes discovered for mobile-ios/", file=sys.stderr)
+              sys.exit(1)
+          pkg_schemes = [s for s in schemes if s.endswith("-Package")]
+          scheme = "NaviApp" if "NaviApp" in schemes else (pkg_schemes[0] if pkg_schemes else schemes[0])
+          test_cmd += [
+              "-scheme", scheme,
+              "-destination", f"platform=iOS Simulator,id={sim_udid}",
+              "-derivedDataPath", str(derived),
+              "CODE_SIGN_IDENTITY=-",
+              "CODE_SIGNING_REQUIRED=NO",
+              "DEVELOPMENT_TEAM=",
+              "COMPILER_INDEX_STORE_ENABLE=NO",
+          ]
+          print(f"[INFO] Running: {' '.join(test_cmd)} (cwd={cwd})")
+          subprocess.run(test_cmd, cwd=cwd, check=True)
+          PY
+
+  rust-ios-xcframework:
+    name: Rust iOS Cross-Compile & XCFramework Toolchain (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Cargo registry & iOS target artifacts (when Cargo.lock exists)
+        if: hashFiles('core-rust/Cargo.lock') != ''
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            core-rust/target
+          key: macos15-cargo-ios-${{ hashFiles('core-rust/Cargo.lock') }}
+          restore-keys: |
+            macos15-cargo-ios-
+
+      - name: Verify Rust & xcodebuild -create-xcframework toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          xcodebuild -create-xcframework -help >/dev/null
+          command -v rustup
+          command -v cargo
+          rustc --version
+          cargo --version
+          TARGETS="$(rustup target list)"
+          grep -Eq '^aarch64-apple-ios($| )' <<< "$TARGETS"
+          grep -Eq '^aarch64-apple-ios-sim($| )' <<< "$TARGETS"
+          echo "[OK] macos-15 Rust iOS targets & xcodebuild -create-xcframework toolchain ready"
+
+      - name: Cross-check core-rust for Apple iOS targets (fail-closed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export CARGO_BUILD_JOBS=4
+
+          if [ -f core-rust/Cargo.toml ]; then
+            rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+            cargo check --manifest-path core-rust/Cargo.toml --workspace --lib --target aarch64-apple-ios
+            cargo check --manifest-path core-rust/Cargo.toml --workspace --lib --target aarch64-apple-ios-sim
+            if [ -f core-rust/uniffi-sdk-producer/Cargo.toml ]; then
+              cargo build --manifest-path core-rust/uniffi-sdk-producer/Cargo.toml --lib --release --target aarch64-apple-ios
+              cargo build --manifest-path core-rust/uniffi-sdk-producer/Cargo.toml --lib --release --target aarch64-apple-ios-sim
+            fi
+          else
+            if [ -d core-rust ]; then
+              RS_COUNT="$(find core-rust -type f -name '*.rs' | wc -l | tr -d ' ')"
+            else
+              RS_COUNT=0
+            fi
+            if [ "${RS_COUNT:-0}" -gt 0 ]; then
+              echo "::error::Found ${RS_COUNT} .rs file(s) under core-rust/ without core-rust/Cargo.toml (fail-closed)."
+              exit 1
+            fi
+            echo "[INFO] core-rust/ not yet populated (Wave 1 pending AG-2); macos-15 XCFramework toolchain ready."
+          fi
+
+          if [ -f core-rust/CORE_SDK_SHA256.txt ]; then
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          lines = [
+              ln.strip()
+              for ln in Path("core-rust/CORE_SDK_SHA256.txt").read_text(encoding="utf-8").splitlines()
+              if ln.strip() and not ln.strip().startswith("#")
+          ]
+          if not lines:
+              print("::error::core-rust/CORE_SDK_SHA256.txt contains no checksum entries", file=sys.stderr)
+              sys.exit(1)
+          seen = set()
+          for ln in lines:
+              m = re.fullmatch(r"([0-9a-f]{64})  (\S+)", ln)
+              if not m:
+                  print(f"::error::Malformed CORE_SDK_SHA256 entry: {ln}", file=sys.stderr)
+                  sys.exit(1)
+              rel = m.group(2)
+              if rel.startswith("/") or "\\" in rel or ".." in rel.split("/") or rel in seen:
+                  print(f"::error::Unsafe or duplicate CORE_SDK_SHA256 path: {rel}", file=sys.stderr)
+                  sys.exit(1)
+              seen.add(rel)
+          print(f"[OK] Validated {len(lines)} CORE_SDK_SHA256.txt entries")
+          PY
+          fi
