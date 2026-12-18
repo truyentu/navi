@@ -12,6 +12,7 @@ let package = Package(
             name: "HuaweiWearEngineIos",
             path: ".",
             sources: [
+                "WearEngineTypes.swift",
                 "WearEngineBridge.swift",
                 "BgHealthMonitor.swift"
             ]

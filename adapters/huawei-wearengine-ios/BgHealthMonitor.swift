@@ -6,57 +6,6 @@ import UIKit
 import os.proc
 #endif
 
-public enum IphoneRamTier: String, Equatable, Sendable {
-    case constrained4GB, moderate6GB, abundant8GBPlus
-
-    public static func classify(physicalMemoryBytes: UInt64) -> IphoneRamTier {
-        if physicalMemoryBytes <= 4_500_000_000 { return .constrained4GB }
-        if physicalMemoryBytes <= 6_500_000_000 { return .moderate6GB }
-        return .abundant8GBPlus
-    }
-}
-
-public enum BgRefreshStatus: String, Equatable, Sendable {
-    case available, denied, restricted
-
-    #if canImport(UIKit)
-    public init(uiStatus: UIBackgroundRefreshStatus) {
-        switch uiStatus {
-        case .available: self = .available
-        case .denied: self = .denied
-        case .restricted: self = .restricted
-        @unknown default: self = .restricted
-        }
-    }
-    #endif
-}
-
-public enum BgHealthSeverity: Int, Comparable, Equatable, Sendable {
-    case healthy = 0, advisory = 1, warning = 2, critical = 3
-    public static func < (lhs: BgHealthSeverity, rhs: BgHealthSeverity) -> Bool { lhs.rawValue < rhs.rawValue }
-}
-
-public struct BgHealthAssessment: Equatable, Sendable {
-    public let severity: BgHealthSeverity
-    public let ramTier: IphoneRamTier
-    public let recommendedP2pHz: Double
-    public let shouldPauseMapBitmapCache: Bool
-    public let advisoryTitleVi: String?
-    public let advisoryActionVi: String?
-    public let suggestedCatalogCode: WearEngineCatalogCode?
-
-    public init(
-        severity: BgHealthSeverity, ramTier: IphoneRamTier, recommendedP2pHz: Double,
-        shouldPauseMapBitmapCache: Bool, advisoryTitleVi: String?, advisoryActionVi: String?,
-        suggestedCatalogCode: WearEngineCatalogCode?
-    ) {
-        self.severity = severity; self.ramTier = ramTier; self.recommendedP2pHz = recommendedP2pHz
-        self.shouldPauseMapBitmapCache = shouldPauseMapBitmapCache
-        self.advisoryTitleVi = advisoryTitleVi; self.advisoryActionVi = advisoryActionVi
-        self.suggestedCatalogCode = suggestedCatalogCode
-    }
-}
-
 public final class BgHealthMonitor {
     public static let warningWindowMs: UInt64 = 60_000
     public static let maxStoredWarnings: Int = 64
@@ -64,25 +13,38 @@ public final class BgHealthMonitor {
 
     public let physicalMemoryBytes: UInt64
     public let ramTier: IphoneRamTier
-    public private(set) var latestAssessment: BgHealthAssessment
-    public var onAssessmentChanged: ((BgHealthAssessment) -> Void)?
 
+    private let lock = NSLock()
     private let notificationCenter: NotificationCenter
+    private let nowMsProvider: () -> UInt64
+    private var _latestAssessment: BgHealthAssessment
+    private var _onAssessmentChanged: ((BgHealthAssessment) -> Void)?
     private var warningTimestampsMs: [UInt64] = []
     private var lastPeerHeartbeatMs: UInt64 = 0
     private var observerTokens: [NSObjectProtocol] = []
 
-    public var recentMemoryWarningCount: Int { warningTimestampsMs.count }
+    public var latestAssessment: BgHealthAssessment {
+        lock.lock(); defer { lock.unlock() }; return _latestAssessment
+    }
+    public var onAssessmentChanged: ((BgHealthAssessment) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _onAssessmentChanged }
+        set { lock.lock(); defer { lock.unlock() }; _onAssessmentChanged = newValue }
+    }
+    public var recentMemoryWarningCount: Int {
+        lock.lock(); defer { lock.unlock() }; return warningTimestampsMs.count
+    }
 
     public init(
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
         notificationCenter: NotificationCenter = .default,
-        autoSubscribeSystemNotifications: Bool = false
+        autoSubscribeSystemNotifications: Bool = false,
+        nowMsProvider: @escaping () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1_000) }
     ) {
         self.physicalMemoryBytes = physicalMemoryBytes
         self.ramTier = IphoneRamTier.classify(physicalMemoryBytes: physicalMemoryBytes)
         self.notificationCenter = notificationCenter
-        self.latestAssessment = Self.baselineAssessment(for: self.ramTier)
+        self.nowMsProvider = nowMsProvider
+        self._latestAssessment = Self.baselineAssessment(for: self.ramTier)
         if autoSubscribeSystemNotifications { startObservingSystemNotifications() }
     }
 
@@ -99,25 +61,51 @@ public final class BgHealthMonitor {
 
     public func startObservingSystemNotifications() {
         stopObservingSystemNotifications()
+        var tokens: [NSObjectProtocol] = []
         #if canImport(UIKit)
         let memToken = notificationCenter.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.recordMemoryWarning(nowMs: UInt64(Date().timeIntervalSince1970 * 1_000))
+            guard let self else { return }
+            let now = self.nowMsProvider()
+            self.recordMemoryWarning(nowMs: now)
+            self.reEvaluateFromSystemEvent(nowMs: now)
         }
-        observerTokens.append(memToken)
+        tokens.append(memToken)
         #endif
+        let thermalToken = notificationCenter.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.reEvaluateFromSystemEvent(nowMs: self.nowMsProvider())
+        }
+        let powerToken = notificationCenter.addObserver(
+            forName: NSNotification.Name.NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.reEvaluateFromSystemEvent(nowMs: self.nowMsProvider())
+        }
+        tokens.append(contentsOf: [thermalToken, powerToken])
+        lock.lock(); observerTokens = tokens; lock.unlock()
     }
 
     public func stopObservingSystemNotifications() {
-        observerTokens.forEach { notificationCenter.removeObserver($0) }
+        lock.lock()
+        let tokens = observerTokens
         observerTokens.removeAll()
+        lock.unlock()
+        tokens.forEach { notificationCenter.removeObserver($0) }
     }
 
     public func recordMemoryWarning(nowMs: UInt64) {
-        pruneOldWarnings(nowMs: nowMs)
+        lock.lock(); defer { lock.unlock() }
+        pruneOldWarningsLocked(nowMs: nowMs)
         warningTimestampsMs.append(nowMs)
         if warningTimestampsMs.count > Self.maxStoredWarnings {
             warningTimestampsMs.removeFirst(warningTimestampsMs.count - Self.maxStoredWarnings)
@@ -125,6 +113,7 @@ public final class BgHealthMonitor {
     }
 
     public func recordPeerHeartbeat(nowMs: UInt64) {
+        lock.lock(); defer { lock.unlock() }
         lastPeerHeartbeatMs = max(lastPeerHeartbeatMs, nowMs)
     }
 
@@ -137,12 +126,49 @@ public final class BgHealthMonitor {
         backgroundRefreshStatus: BgRefreshStatus,
         nowMs: UInt64
     ) -> BgHealthAssessment {
-        pruneOldWarnings(nowMs: nowMs)
         let headroom = availableHeadroomBytes ?? Self.liveAvailableHeadroomBytes()
+        lock.lock()
+        pruneOldWarningsLocked(nowMs: nowMs)
         let recentWarnings = warningTimestampsMs.count
         let peerStalled = isInBackground && lastPeerHeartbeatMs > 0
             && nowMs >= lastPeerHeartbeatMs && (nowMs - lastPeerHeartbeatMs) > Self.peerHeartbeatStallMs
+        let result = computeAssessment(
+            headroom: headroom, recentWarnings: recentWarnings, peerStalled: peerStalled,
+            isInBackground: isInBackground, isLowPowerMode: isLowPowerMode,
+            thermalState: thermalState, backgroundRefreshStatus: backgroundRefreshStatus
+        )
+        var notifyCallback: ((BgHealthAssessment) -> Void)?
+        if result != _latestAssessment {
+            _latestAssessment = result
+            notifyCallback = _onAssessmentChanged
+        }
+        lock.unlock()
 
+        notifyCallback?(result)
+        return result
+    }
+
+    private func reEvaluateFromSystemEvent(nowMs: UInt64) {
+        let info = ProcessInfo.processInfo
+        #if canImport(UIKit)
+        let (isBg, bgStatus): (Bool, BgRefreshStatus) = Thread.isMainThread ? MainActor.assumeIsolated {
+            (UIApplication.shared.applicationState == .background,
+             BgRefreshStatus(uiStatus: UIApplication.shared.backgroundRefreshStatus))
+        } : (false, .available)
+        #else
+        let isBg = false; let bgStatus = BgRefreshStatus.available
+        #endif
+        _ = evaluate(
+            isInBackground: isBg, isLowPowerMode: info.isLowPowerModeEnabled,
+            thermalState: info.thermalState, backgroundRefreshStatus: bgStatus, nowMs: nowMs
+        )
+    }
+
+    private func computeAssessment(
+        headroom: UInt64?, recentWarnings: Int, peerStalled: Bool,
+        isInBackground: Bool, isLowPowerMode: Bool,
+        thermalState: ProcessInfo.ThermalState, backgroundRefreshStatus: BgRefreshStatus
+    ) -> BgHealthAssessment {
         var severity: BgHealthSeverity
         var p2pHz: Double
         var pauseBitmap = false
@@ -199,23 +225,23 @@ public final class BgHealthMonitor {
         if backgroundRefreshStatus != .available {
             catalogCode = .oemAssociatedLaunchDenied
             severity = max(severity, .warning)
-        } else if peerStalled && severity >= .warning {
+        } else if peerStalled {
             catalogCode = .huaweiWeError
+            severity = max(severity, .warning)
+            p2pHz = min(p2pHz, 1.0)
+            if titleVi == nil {
+                titleVi = "Kết nối nền Huawei Health bị gián đoạn"
+                actionVi = "Mở lại Huawei Health để khôi phục đường truyền đồng hồ."
+            }
         }
-
-        let result = BgHealthAssessment(
+        return BgHealthAssessment(
             severity: severity, ramTier: ramTier, recommendedP2pHz: p2pHz,
             shouldPauseMapBitmapCache: pauseBitmap, advisoryTitleVi: titleVi,
             advisoryActionVi: actionVi, suggestedCatalogCode: catalogCode
         )
-        if result != latestAssessment {
-            latestAssessment = result
-            onAssessmentChanged?(result)
-        }
-        return result
     }
 
-    private func pruneOldWarnings(nowMs: UInt64) {
+    private func pruneOldWarningsLocked(nowMs: UInt64) {
         warningTimestampsMs.removeAll { ts in nowMs >= ts && (nowMs - ts) > Self.warningWindowMs }
     }
 
@@ -223,8 +249,7 @@ public final class BgHealthMonitor {
         switch tier {
         case .constrained4GB, .moderate6GB:
             return BgHealthAssessment(
-                severity: .advisory, ramTier: tier, recommendedP2pHz: 1.0,
-                shouldPauseMapBitmapCache: false,
+                severity: .advisory, ramTier: tier, recommendedP2pHz: 1.0, shouldPauseMapBitmapCache: false,
                 advisoryTitleVi: "Tối ưu kết nối đồng hồ cho iPhone RAM 4–6 GB",
                 advisoryActionVi: "Giữ Huawei Health chạy nền và bật Làm mới ứng dụng trong nền.",
                 suggestedCatalogCode: nil
@@ -232,8 +257,7 @@ public final class BgHealthMonitor {
         case .abundant8GBPlus:
             return BgHealthAssessment(
                 severity: .healthy, ramTier: tier, recommendedP2pHz: 2.0,
-                shouldPauseMapBitmapCache: false, advisoryTitleVi: nil,
-                advisoryActionVi: nil, suggestedCatalogCode: nil
+                shouldPauseMapBitmapCache: false, advisoryTitleVi: nil, advisoryActionVi: nil, suggestedCatalogCode: nil
             )
         }
     }
