@@ -1,0 +1,13 @@
+# DEBT.md — Sổ Theo dõi Nợ Kỹ thuật & Khoảng trống Xác minh Đang Mở
+
+**Trạng thái:** `[CURRENT]` • **Cập nhật:** 18/12/2026 • **Người ghi duy nhất:** `AG-0` • **Trần cứng:** `≤ 150 dòng`  
+*(Chỉ giữ các mục **OPEN**. Mục đã đóng chuyển sang [docs/history/DEBT_CLOSED.md](docs/history/DEBT_CLOSED.md).)*
+
+| ID | Mức độ | Mốc xử lý | Module / Lane | Mô tả Khoảng trống / Nợ Kỹ thuật | Tiêu chí Đóng (Exit Condition) |
+| :--- | :---: | :---: | :--- | :--- | :--- |
+| **`D-001`** | `R3` | `M1` (`PoC-H1`) | `M07` / `AG-2` + `AG-5` | Chưa xác minh thực máy Xiaomi 2026 (`Band 11` / `Watch S5`) có giữ cài `.rpk` qua MASS hay siết sang `.canopus` CPC2; chưa đo bitmask tối thiểu `app_capability` không mọc `Xiaomi SmartHub` & mã subtype `UNINSTALL_APP`. | Kết quả log PoC-H1 trên máy thật `Band 9` + `Band 9 Pro` (+ mượn `Band 11`/`S5`) chốt bitmask & lưu profile JSON. |
+| **`D-002`** | `R3` | `M1` (`PoC-H2`) | `M13` / `AG-3` + `AG-5` | Chưa kiểm chứng thực tế trên `Watch Fit 5` & `GT 4` xem `apiVersion.compatible: 6` (DevEco 3.1) cài mượt cả HOS 4 lẫn HOS 6 không (hay phải hạ `5`), và xác nhận AppGallery duyệt 1 `.app` chứa 2 entry HAP (`"408*480"` + `"466*466"`). | Báo cáo PoC-H2 + duyệt tài khoản Huawei Enterprise Developer + cài test thành công không dính Error 30/40/47. |
+| **`D-003`** | `R2` | `M3` (`PoC-H3`) | `M14` / `AG-5` | Chưa đo pin 45p thực tế trên Anchor `Amazfit Bip 6` với Foreground Page `mstConnect` + `pauseDropWristScreenOff({ duration: 0 })` + True-Black OLED `#000000`, và chưa tra 2 mã `deviceSource` (`Balance 2 XT`, `T-Rex Dual Solar`) trên Zepp Console. | Báo cáo PoC-H3 xác nhận 0 tắt màn ở mốc 60% pin, peak heap `≤ 2 MB` (`@zos/app getPerformance`), đủ 14 `deviceSource`. |
+| **`D-004`** | `R2` | `M3` (`PoC-H4`) | `M14` / `AG-5` | Chưa dump trực tiếp `compiler.json` + `simulator.json` từ Garmin SDK Manager cục bộ để xác nhận `fr255` Non-Music `watchApp` heap (`512` vs `768 KB`) cho 12 họ thiết bị đích. | Script dump SDK chạy xong & sinh toàn bộ `profiles/garmin/*.json` có kiểm chứng `memoryLimit` & `watchdogCount`. |
+| **`D-005`** | `R2` | `M4` (`v1.2`) | `M02` / `AG-2` | `Rallista/valhalla-mobile` có rủi ro bus-factor 1 maintainer; ở `v1.0–v1.1` pin commit đã kiểm toán, nhưng cần kế hoạch nội bộ hóa bản build CMake `Valhalla-VN` cho Mobile ở `v1.2`. | Fork nội bộ + CI tự build XCFramework & AAR chạy xanh trên GitHub Actions `macos-15` & `ubuntu-latest`. |
+| **`D-006`** | `R2` | `M1` | `M10` / `AG-3` | Build biên dịch Xcode/IPA cho `mobile-ios` và `NaviCore.xcframework` trên máy chủ Windows yêu cầu runner **GitHub Actions `macos-15`** (hoặc máy Mac cục bộ). | Workflow `.github/workflows/ios-build.yml` chạy xanh trên `macos-15` ở cuối Wave 0 / đầu Wave 1. |

@@ -1,0 +1,71 @@
+name: navi2 Governance & Isolation Gates
+
+on:
+  push:
+    branches: ["main", "lane/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  governance-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: pip install --no-cache-dir pytest
+
+      - name: Run governance gate unit tests
+        run: pytest tests/governance/ -v
+
+      - name: Resolve active lane & collect changed files safely (NUL-delimited)
+        id: lane
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          REF_NAME: ${{ github.ref_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          REF="${HEAD_REF:-${REF_NAME}}"
+          case "$REF" in
+            main)                                       LANE="AG-0" ;;
+            lane/backend|lane/backend/*)                LANE="AG-1" ;;
+            lane/core-rust|lane/core-rust/*)            LANE="AG-2" ;;
+            lane/mobile-ios|lane/mobile-ios/*)          LANE="AG-3" ;;
+            lane/mobile-android|lane/mobile-android/*)  LANE="AG-4" ;;
+            lane/watches-v1|lane/watches-v1/*|lane/watches-xiaomi|lane/watches-xiaomi/*|lane/watches-huawei|lane/watches-huawei/*)
+                                                        LANE="AG-5" ;;
+            *)
+              echo "::error::Ref '$REF' does not map to a registered 6-Lane branch (fail-closed)."
+              exit 1
+              ;;
+          esac
+          echo "id=$LANE" >> "$GITHUB_OUTPUT"
+          CHANGED_FILE="$RUNNER_TEMP/changed_files.nul"
+          : > "$CHANGED_FILE"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git -c core.quotepath=false diff --no-renames --name-only -z "origin/${BASE_REF}...HEAD" > "$CHANGED_FILE"
+          elif [ "$LANE" != "AG-0" ]; then
+            git fetch --no-tags origin main
+            git -c core.quotepath=false diff --no-renames --name-only -z "origin/main...HEAD" > "$CHANGED_FILE"
+          fi
+          echo "changed_file=$CHANGED_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Run fail-closed gate_local --strict
+        shell: bash
+        env:
+          ACTIVE_LANE: ${{ steps.lane.outputs.id }}
+          CHANGED_FILE: ${{ steps.lane.outputs.changed_file }}
+        run: |
+          set -euo pipefail
+          python scripts/gate_local.py --strict --lane="$ACTIVE_LANE" --changed-files-file="$CHANGED_FILE"

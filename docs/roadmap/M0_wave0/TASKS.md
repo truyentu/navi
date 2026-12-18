@@ -1,0 +1,48 @@
+# M0 (Wave 0) — Danh sách Tác vụ Chi tiết (`TASKS.md`)
+
+**Trạng thái:** `[CURRENT]` • **Cập nhật:** 18/12/2026 • **Người thực thi:** Duy nhất `AG-0` (tuần tự) • **Quy tắc:** Chỉ đánh dấu `[x]` sau khi chạy lệnh kiểm chứng PASS thật sự.
+
+---
+
+## Unit `M0-U1`: Git Repo, `scripts/gate_local.py --strict` & CI (`Risk: R3`)
+- [x] **U1.1 — Khởi tạo Git & `.gitignore`:** Chạy `git init -b main`, tạo `.gitignore` + `.gitattributes` (`eol=lf`), kiểm `git status` sạch file rác ở root.
+- [x] **U1.2 — Viết failing tests cho 4 Isolation Gates & Caps (`tests/governance/`):** Tạo 73 test cases across `conftest.py`, `test_gate_local.py`, `test_watch_safety_gates.py`, `test_isolation_and_store_gates.py` phủ đầy đủ 6 nhóm lỗi fail-closed + git worktree `.git` + `git mv` staged/committed + binary SHA-256.
+- [x] **U1.3 — Xác nhận test FAIL trước khi viết code:** Chạy `pytest tests/governance/test_gate_local.py -v` → FAIL trước khi implement (Red phase).
+- [x] **U1.4 — Implement `scripts/gate_checks.py` (`260/300L`), `scripts/gate_watch_safety.py` (`173/300L`), `scripts/gate_local.py` (`180/300L`) & `scripts/lock_rules.py` (`150/150L`):** Đọc toàn bộ ngưỡng và DAG từ `docs/structure/modules.json`, tự dọn `.audit/runs/` giữ 10 bản gần nhất.
+- [x] **U1.5 — Tạo `.github/workflows/ci-gates.yml` (`71L`) & xác nhận PASS:** `73/73` pytest PASS (`0` skipped) & `gate_local.py --strict --lane=AG-0` PASS (`8/8`).
+- [x] **U1.6 — Review R3 & Commit:** Đạt `PASS` từ cả `brand-spec-reviewer` & `brand-code-reviewer` (2 vòng), chủ dự án duyệt niêm phong `python scripts/lock_rules.py --seal` & commit `M0-U1`.
+
+---
+
+## Unit `M0-U2`: PoC-D1 Dữ liệu OSM VN, `Valhalla-VN` 3.9.2 & `Meilisearch CE` (`Risk: R3`)
+- [ ] **U2.1 — Chuẩn bị dữ liệu cục bộ:** Tải `vietnam-latest.osm.pbf` (~320 MB) vào `debug_output/poc-d1/` (gitignored), chạy `osmium tags-filter` thống kê chính xác đoạn `highway=motorway` có `motor_vehicle=yes` và hẻm `living_street`/`service` tại VN.
+- [ ] **U2.2 — Tạo bộ dữ liệu benchmark lặp lại được:** Viết `tests/poc_d1/vn_50_routes.json` (đủ 50 tuyến khó VN gồm `Cầu Tự Phú → Ngô Quyền`, `189/11 Hoàng Cầm`, `Phan Văn Chương`, `QL.4D Lào Cai`, tuyến `Hải Dương`, hẻm 3–4 xuyệt) và `tests/poc_d1/vn_500_queries.json` (đủ `94 Nguyễn Văn Kỉnh`, `189/11 Hoàng Cầm`, `đ→d`, 63→34 tỉnh sau 01/07/2025).
+- [ ] **U2.3 — Chạy baseline trước khi vá (xác nhận tồn tại lỗi thực tế):** Chạy `Valhalla 3.9.2` mặc định trên 50 tuyến, lưu log lỗi `442` & số tuyến lọt cao tốc vào `debug_output/poc-d1/baseline.json`.
+- [ ] **U2.4 — Áp 4 bản vá VN (`scripts/poc_d1/vn_motorway_patch.lua`) & chạy `scripts/poc_d1/run_poc_d1.py`:** Build lại Valhalla tiles + áp `maneuver_penalty: 12`, `alternates: 2`, Anti-ZigZag Ranker & 3-Tier Anti-442; cắt thử 34 gói tỉnh (`0.25°` tiles + `Planetiler` + `FTS5`) và chạy `Meilisearch CE` trên 500 truy vấn.
+- [ ] **U2.5 — Xuất báo cáo & Kiểm chứng PASS:** Ghi số liệu thật vào `docs/plans/m0-u2-poc-d1-report.md`; chạy `python scripts/poc_d1/run_poc_d1.py --verify` → Expected: `50/50` tuyến PASS (`0` lỗi `442`, `0` lọt cao tốc), ghi rõ dung lượng thực tế 34 gói tỉnh & Recall@5.
+- [ ] **U2.6 — Review R3 & Commit:** Chủ dự án duyệt kết quả PoC-D1 → `python scripts/gate_local.py --strict --lane=AG-0` → `git commit -m "feat(m0): verify PoC-D1 Valhalla-VN patches, 34-province packs and Meilisearch"`.
+
+---
+
+## Unit `M0-U3`: Đóng băng Tầng 0 `contracts/` (`CONTRACTS_SHA256.txt`) (`Risk: R3`)
+- [ ] **U3.1 — Viết failing tests hợp đồng (`tests/contracts/test_uwp_fixtures.py`):** Kiểm round-trip đủ 6 gói `0x01..0x06`, kiểm `0x02 ≤ 64 B` (có `zone_flags` offset `28`), `0x06 ≤ 56 B`, kiểm negative fixtures (sai magic `0xA1`, sai CRC-8, vượt trần byte), kiểm JSON Schema hợp lệ cho `device_profile.schema.json` và 100% mã lỗi trong `error_catalog.json` có chuỗi tiếng Việt + không chứa chuỗi hệ thống thô.
+- [ ] **U3.2 — Xác nhận test FAIL:** Chạy `pytest tests/contracts/test_uwp_fixtures.py -v` → Expected: FAIL (chưa có file trong `contracts/`).
+- [ ] **U3.3 — Viết đủ 6 nhóm hợp đồng (mỗi file `≤ 180L`):** `contracts/uwp-nav-v1/schema.json` + golden/negative `.bin`; `contracts/uniffi/navi_core.udl`; `contracts/api/openapi-v1.yaml`; `contracts/profiles/device_profile.schema.json`; `contracts/errors/error_catalog.json`; `contracts/design-tokens/{tokens.json,build-assets.mjs}`.
+- [ ] **U3.4 — Kiểm test PASS & sinh `CONTRACTS_SHA256.txt`:** Chạy `pytest tests/contracts/test_uwp_fixtures.py -v` (PASS) và `python scripts/lock_rules.py --seal-contracts` sinh `contracts/CONTRACTS_SHA256.txt`.
+- [ ] **U3.5 — Review R3 & Commit:** Soát chéo `brand-spec-reviewer` + `brand-code-reviewer`, chủ dự án duyệt đóng băng hợp đồng → `python scripts/gate_local.py --strict --lane=AG-0` → `git commit -m "feat(contracts): freeze UWP-NAV v1, UniFFI UDL, OpenAPI v1 and error catalog"`.
+
+---
+
+## Unit `M0-U4`: Dựng 3 Bộ `sim-mock/` & 5 Bộ `tests/golden-traces/` (`Risk: R2`)
+- [ ] **U4.1 — Viết failing tests (`tests/golden-traces/test_sim_mock_and_replay.py`):** Kiểm `navi-mock-phone` xuất gói đúng golden fixtures; `navi-mock-api` trả đúng schema `200`/`442`/`429`/`503`; `replay_runner.py` chạy đủ 5 kịch bản trace trên bộ profile mẫu (Band 9, Band 9 Pro, Fit 5, GT 5, Bip 6, FR 165).
+- [ ] **U4.2 — Implement 3 bộ `sim-mock/`:** `sim-mock/navi-mock-phone/mock_phone.py`, `sim-mock/navi-mock-core/{SwiftStub/NaviCoreMock.swift,KotlinStub/NaviCoreMock.kt}`, `sim-mock/navi-mock-api/server.py`.
+- [ ] **U4.3 — Tạo 5 bộ Golden Traces thực chiến VN & `replay_runner.py`:** `trace_01_hcm_alleys.jsonl`, `trace_02_tunnel_overpass.jsonl`, `trace_03_highway_150km_4h.jsonl`, `trace_04_decree168_zalo_storm.jsonl` (gồm Zalo gọi đi vs gọi đến + GMaps Glanceable Preview), `trace_05_ble_drop_idle_8h.jsonl`.
+- [ ] **U4.4 — Kiểm PASS & Commit:** Chạy `pytest tests/golden-traces/test_sim_mock_and_replay.py -v` & `python scripts/gate_local.py --strict --lane=AG-0` → review R2 → `git commit -m "feat(sim-mock): add deterministic phone/core/api mocks and 5 VN golden traces"`.
+
+---
+
+## Unit `M0-U5`: `setup_worktrees.ps1`, Tag `contracts-v1.0.0` & Kế hoạch `M1` (`Risk: R2`)
+- [ ] **U5.1 — Viết `scripts/setup_worktrees.ps1` (`≤ 120L`):** Hỗ trợ `-DryRun`, kiểm nhánh sạch trước khi chạy `git worktree add ../wt-<lane> -b lane/<x> contracts-v1.0.0`, seed 5 file `shared_status/LANE_*.md` theo mẫu `≤ 100L`.
+- [ ] **U5.2 — Chạy DryRun & kiểm tra toàn bộ Gate:** Chạy `pwsh -File scripts/setup_worktrees.ps1 -DryRun` và `python scripts/gate_local.py --strict --lane=AG-0`.
+- [ ] **U5.3 — Lập Kế hoạch Chi tiết `M1 / Wave 1` & Cập nhật 5 Lane Briefs:** Tạo `docs/roadmap/M1_v1_anchors/{PLAN.md,TASKS.md,ACCEPTANCE.md}` (mỗi file `≤ 250L`) căn cứ đúng `contracts-v1.0.0`, điền danh sách Task Wave 1 vào `docs/lanes/LANE_*.md`, cập nhật `CURRENT_STATE.md` (`≤ 150L`) và ghi `docs/plans/m0-wave0-checkpoint.md`.
+- [ ] **U5.4 — Đóng Mốc `M0` & Gắn Tag:** Kiểm đạt 100% bảng [ACCEPTANCE.md](ACCEPTANCE.md) → niêm phong cuối `python scripts/lock_rules.py --seal` → `git commit` → `git tag -a contracts-v1.0.0 -m "Freeze contracts v1.0.0 and close M0 Wave 0"` → chạy `pwsh -File scripts/setup_worktrees.ps1` sinh 5 thư mục worktree sẵn sàng cho 5–6 Antigravity!

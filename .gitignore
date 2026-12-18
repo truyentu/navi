@@ -1,0 +1,35 @@
+# Local scratch, logs, probes & audit run history (Root Hygiene)
+debug_output/
+.audit/runs/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Node / Watch toolchains
+node_modules/
+dist/
+build/
+.hvigor/
+.idea/
+
+# Rust / Cargo
+target/
+
+# Android / Gradle
+.gradle/
+local.properties
+*.apk
+*.aab
+
+# iOS / Xcode
+*.xcuserdata/
+DerivedData/
+*.ipa
+
+# OS noise
+.DS_Store
+Thumbs.db

@@ -1,0 +1,281 @@
+{
+  "schema_version": "1.0.0",
+  "project": "navi2",
+  "status": "CURRENT",
+  "updated": "2026-12-18",
+  "caps": {
+    "file_lines": {
+      "rust_core": 400,
+      "adapter_service_backend_watch": 300,
+      "mobile_and_watch_ui": 280,
+      "db_schema": 200,
+      "contracts": 180
+    },
+    "file_bytes": {
+      "huawei_lite_js_max_bytes": 49152
+    },
+    "doc_lines": {
+      "AGENTS.md": 60,
+      "CURRENT_STATE.md": 150,
+      "DEBT.md": 150,
+      "shared_status_lane_md": 100,
+      "docs_lane_brief_md": 120,
+      "milestone_trio_md": 250
+    },
+    "unit_pr": {
+      "target_files_min": 2,
+      "target_files_max": 5,
+      "max_diff_lines": 800,
+      "audit_history_keep": 10
+    }
+  },
+  "lane_write_scopes": {
+    "AG-0": [
+      "AGENTS.md",
+      "CURRENT_STATE.md",
+      "DEBT.md",
+      "contracts/**",
+      "docs/**",
+      "scripts/**",
+      "sim-mock/**",
+      "shared_status/README.md",
+      "tests/**",
+      ".github/**",
+      ".gitignore",
+      ".gitattributes",
+      ".audit/protected_checksums.sha256",
+      "gmap.md",
+      "README.md",
+      "LICENSE"
+    ],
+    "AG-1": [
+      "backend/**",
+      "shared_status/LANE_BACKEND.md"
+    ],
+    "AG-2": [
+      "core-rust/**",
+      "profiles/**",
+      "shared_status/LANE_CORE.md"
+    ],
+    "AG-3": [
+      "mobile-ios/**",
+      "adapters/xiaomi-ios-blev2/**",
+      "adapters/huawei-wearengine-ios/**",
+      "shared_status/LANE_IOS.md"
+    ],
+    "AG-4": [
+      "mobile-android/**",
+      "adapters/xiaomi-android-xms/**",
+      "adapters/huawei-wearengine-android/**",
+      "shared_status/LANE_ANDROID.md"
+    ],
+    "AG-5": [
+      "watches/xiaomi-vela/**",
+      "watches/huawei-shared-core/**",
+      "watches/huawei-lite-js/**",
+      "watches/WATCH_ARTIFACTS_SHA256.txt",
+      "shared_status/LANE_WATCHES.md"
+    ]
+  },
+  "isolation_rules": {
+    "forbid_cross_adapter_imports": true,
+    "forbid_edges": [
+      ["M13", "M14"],
+      ["M14", "M13"],
+      ["M12", "M13"],
+      ["M12", "M15"],
+      ["M02", "M10"],
+      ["M02", "M11"]
+    ],
+    "protected_governance_files": [
+      "AGENTS.md",
+      ".gitattributes",
+      "docs/structure/modules.json",
+      "docs/roadmap/M0_wave0/ACCEPTANCE.md",
+      "scripts/gate_local.py",
+      "scripts/gate_checks.py",
+      "scripts/gate_watch_safety.py",
+      "scripts/lock_rules.py",
+      ".github/workflows/ci-gates.yml",
+      "contracts/CONTRACTS_SHA256.txt"
+    ],
+    "optional_until_frozen_files": [
+      "contracts/CONTRACTS_SHA256.txt"
+    ]
+  },
+  "modules": [
+    {
+      "id": "M01",
+      "name": "Contracts",
+      "owner_lane": "AG-0",
+      "risk_tier": "R3",
+      "paths": ["contracts/**"],
+      "depends_on": [],
+      "public_entry": "contracts/CONTRACTS_SHA256.txt",
+      "responsibility_in": "Zero-dependency wire schemas (UWP-NAV v1), UniFFI UDL, OpenAPI v1, DeviceProfile schema, Vietnamese error catalog, design tokens & golden fixtures.",
+      "scope_out": "No runtime code, no platform SDK imports, no business logic."
+    },
+    {
+      "id": "M02",
+      "name": "NavEngine",
+      "owner_lane": "AG-2",
+      "risk_tier": "R3",
+      "paths": ["core-rust/nav-engine/**"],
+      "depends_on": ["M01"],
+      "public_entry": "core-rust/nav-engine/src/lib.rs",
+      "responsibility_in": "Ferrostar v0.61 wrapper, Pure RAM Trip FSM, Arrival Hysteresis, Anti-ZigZag ranker, Heading-aware reroute, Online->Offline <200ms fallback.",
+      "scope_out": "No vendor watch branching (if model == ...), no direct BLE/UI calls."
+    },
+    {
+      "id": "M03",
+      "name": "GnssFusion",
+      "owner_lane": "AG-2",
+      "risk_tier": "R2",
+      "paths": ["core-rust/gnss-fusion/**"],
+      "depends_on": ["M01"],
+      "public_entry": "core-rust/gnss-fusion/src/lib.rs",
+      "responsibility_in": "Rotation-invariant ZUPT, Barometer overpass/tunnel classifier, Doppler speed filtering, Dual-Stream UI vs Watch feed.",
+      "scope_out": "No platform CoreLocation/FLP bindings (handled in M10/M11)."
+    },
+    {
+      "id": "M04",
+      "name": "SpeedCamEngine",
+      "owner_lane": "AG-2",
+      "risk_tier": "R2",
+      "paths": ["core-rust/speedcam-engine/**"],
+      "depends_on": ["M01"],
+      "public_entry": "core-rust/speedcam-engine/src/lib.rs",
+      "responsibility_in": "0ms local R-Tree (<500KB), 3-layer false-positive filter, Decree 168 alerts, Odd/Even P.131b/c & peak-hour local route check, Personal Pin merge.",
+      "scope_out": "No cloud API calls during route preview or driving."
+    },
+    {
+      "id": "M05",
+      "name": "UwpProtocol",
+      "owner_lane": "AG-2",
+      "risk_tier": "R3",
+      "paths": ["core-rust/uwp-codec-scheduler/**", "profiles/**"],
+      "depends_on": ["M01"],
+      "public_entry": "core-rust/uwp-codec-scheduler/src/lib.rs",
+      "responsibility_in": "UWP-NAV v1 encoder/decoder (0x01-0x06, CRC-8), 3-Tier Latest-Only TX scheduler, Haptic matrix, Zero-Spam Idle Silence, immutable DeviceProfile loader.",
+      "scope_out": "No platform BLE/WearEngine transport calls."
+    },
+    {
+      "id": "M06",
+      "name": "MapPacker",
+      "owner_lane": "AG-2",
+      "risk_tier": "R2",
+      "paths": ["core-rust/map-packer/**"],
+      "depends_on": ["M01", "M05"],
+      "public_entry": "core-rust/map-packer/src/lib.rs",
+      "responsibility_in": "Douglas-Peucker Int8 vector polyline packing (200-600B), Partial Viewport indexed PNG (4-16 colors, <=2.5KB), Long-Straight Freeze >800m.",
+      "scope_out": "No full-screen raster encoding for Band Pro or Huawei Lite."
+    },
+    {
+      "id": "M07",
+      "name": "BleV2CleanRoom",
+      "owner_lane": "AG-2",
+      "risk_tier": "R3",
+      "paths": ["core-rust/ble-v2-cleanroom/**"],
+      "depends_on": ["M01", "M05"],
+      "public_entry": "core-rust/ble-v2-cleanroom/src/lib.rs",
+      "responsibility_in": "100% clean-room Xiaomi BLE V2 state machine (SPP v2, HKDF, Step-2 local HMAC <1ms, AES-CCM/CTR, Least-Privilege app_capability, Auto-Yield 30s, MASS install/uninstall).",
+      "scope_out": "ZERO AGPL/GPL/NONE copied code; no CoreBluetooth/Android GATT calls."
+    },
+    {
+      "id": "M08",
+      "name": "UniFfiSdk",
+      "owner_lane": "AG-2",
+      "risk_tier": "R2",
+      "paths": ["core-rust/uniffi-sdk-producer/**"],
+      "depends_on": ["M01", "M02", "M03", "M04", "M05", "M06", "M07"],
+      "public_entry": "core-rust/uniffi-sdk-producer/src/lib.rs",
+      "responsibility_in": "UniFFI bindings matching contracts/uniffi/navi_core.udl, packaging NaviCore.xcframework + navi-core.aar + CORE_SDK_SHA256.txt.",
+      "scope_out": "No UI state or platform permission prompts."
+    },
+    {
+      "id": "M09",
+      "name": "BackendVnData",
+      "owner_lane": "AG-1",
+      "risk_tier": "R3",
+      "paths": ["backend/**"],
+      "depends_on": ["M01"],
+      "public_entry": "backend/README.md",
+      "responsibility_in": "Valhalla-VN 3.9.2 Lua/admin/blacklist patches, weekly OSM pipeline, 34-province R2 packs, Martin tiles, Meilisearch CE VN ETL, CGNAT-safe auth/trial API.",
+      "scope_out": "No watch protocol logic; no storing Google Maps geocoding output."
+    },
+    {
+      "id": "M10",
+      "name": "MobileIos",
+      "owner_lane": "AG-3",
+      "risk_tier": "R2",
+      "paths": ["mobile-ios/**", "adapters/xiaomi-ios-blev2/**", "adapters/huawei-wearengine-ios/**"],
+      "depends_on": ["M01", "M08"],
+      "public_entry": "mobile-ios/NaviApp/NaviApp.swift",
+      "responsibility_in": "Thin SwiftUI shell, MapLibre Native, CLServiceSession/liveUpdates, CoreBluetooth & WearEngine iOS adapters, Apple IAP + 3.1.3(b) sync, Dynamic Island.",
+      "scope_out": "No routing/ZUPT/crypto logic in Swift; no external payment code UI."
+    },
+    {
+      "id": "M11",
+      "name": "MobileAndroid",
+      "owner_lane": "AG-4",
+      "risk_tier": "R2",
+      "paths": ["mobile-android/**", "adapters/xiaomi-android-xms/**", "adapters/huawei-wearengine-android/**"],
+      "depends_on": ["M01", "M08"],
+      "public_entry": "mobile-android/app/src/main/java/vn/navi/NaviApp.kt",
+      "responsibility_in": "Thin Jetpack Compose shell, MapLibre Native, FLP 3DMA, xms-wearable & WearEngine Android adapters, Strict Incoming-Only Zalo & Opt-In GMaps listeners, Play Billing / Direct APK flavors, OEM Wizard.",
+      "scope_out": "No routing/ZUPT/crypto logic in Kotlin; no external payment UI in Play flavor."
+    },
+    {
+      "id": "M12",
+      "name": "WatchXiaomiVela",
+      "owner_lane": "AG-5",
+      "risk_tier": "R3",
+      "paths": ["watches/xiaomi-vela/**"],
+      "depends_on": ["M01"],
+      "public_entry": "watches/xiaomi-vela/quickapp.config.js",
+      "responsibility_in": "Single-codebase Vela QuickApp (conditional-compilation-webpack-plugin + --enable-jsc) building capsule.rpk, band-pro.rpk (DPR 2.1, Safe-Boot <50ms), and watch.rpk.",
+      "scope_out": "No @system.bluetooth.ble or vibrator.start in capsule/bandpro; no PNG decode in onInit."
+    },
+    {
+      "id": "M15",
+      "name": "WatchHuaweiSharedCore",
+      "owner_lane": "AG-5",
+      "risk_tier": "R2",
+      "paths": ["watches/huawei-shared-core/**"],
+      "depends_on": ["M01"],
+      "public_entry": "watches/huawei-shared-core/scripts/emit-dual.mjs",
+      "responsibility_in": "Zero-SDK ArkTS-safe strict TypeScript core (UWP decoder, Pure RAM FSM, countdown, safe-area math, haptic tables) compiling cleanly to ES5.1 and .ets.",
+      "scope_out": "ZERO DevEco/WearEngine/UI imports."
+    },
+    {
+      "id": "M13",
+      "name": "WatchHuaweiLite",
+      "owner_lane": "AG-5",
+      "risk_tier": "R3",
+      "paths": ["watches/huawei-lite-js/**"],
+      "depends_on": ["M01", "M15"],
+      "public_entry": "watches/huawei-lite-js/targets/entry-rect/src/main/config.json",
+      "responsibility_in": "DevEco 3.1 FA Model Lite Wearable ES5.1 (compatible:6) producing 1 .app with 2 thin entry HAPs (408*480 & 466*466), Non-Blocking Safe-Boot <50ms, 1Hz Vector Canvas.",
+      "scope_out": "No ES6 syntax, no sendFile, no DevEco 6.x apiVersion, no import from M14."
+    },
+    {
+      "id": "M14",
+      "name": "WatchV11V12",
+      "owner_lane": "AG-5",
+      "risk_tier": "R2",
+      "paths": [
+        "watches/amazfit-zeppos/**",
+        "watches/garmin-monkeyc/**",
+        "watches/huawei-next-arkts/**",
+        "watches/wearos-kotlin/**",
+        "adapters/amazfit-direct-ble/**",
+        "adapters/garmin-ciq/**",
+        "adapters/wearos-datalayer/**"
+      ],
+      "depends_on": ["M01", "M15"],
+      "public_entry": "watches/WATCH_ARTIFACTS_SHA256.txt",
+      "responsibility_in": "v1.1 Amazfit Zepp OS 5.0 (1 .zab, Foreground mstConnect + {duration:0}), Garmin Connect IQ (1 .iq, FR 165 anchor), and v1.2 HarmonyOS NEXT ArkTS + Wear OS.",
+      "scope_out": "Strictly isolated from M12 and M13; zero edits allowed in v1.0 Wave 1."
+    }
+  ]
+}
