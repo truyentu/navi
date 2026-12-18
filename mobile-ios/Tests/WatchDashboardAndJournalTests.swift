@@ -90,6 +90,7 @@ final class WatchDashboardAndJournalTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dbURL) }
 
         let store = try SQLiteRideJournalStore(databaseURL: dbURL)
+        defer { store.close() }
         let vm = RideJournalViewModel(store: store)
         let now = Date(timeIntervalSince1970: 1_766_000_000)
 

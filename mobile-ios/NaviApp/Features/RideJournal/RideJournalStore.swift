@@ -72,7 +72,14 @@ public final class SQLiteRideJournalStore {
     }
 
     deinit {
-        if let db { sqlite3_close(db) }
+        close()
+    }
+
+    public func close() {
+        if let db {
+            sqlite3_close(db)
+            self.db = nil
+        }
     }
 
     private func columnString(_ stmt: OpaquePointer, _ idx: Int32) -> String {
