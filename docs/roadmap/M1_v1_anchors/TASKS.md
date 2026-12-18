@@ -53,7 +53,7 @@
 
 ## Wave 2 — Hợp nhất DAG (`AG-0`), Chuyển Sang SDK Thật & Bench Phần cứng `PoC-H1/H2`
 
-- [ ] **M1-G1.1 (`R2` • `AG-0`):** Thêm `.github/workflows/ios-build.yml` (`macos-15`, đóng `D-006`) và duyệt toàn bộ `CR` (nếu có qua ADR mới).
+- [x] **M1-G1.1 (`R2` • `AG-0`):** Thêm `.github/workflows/ios-build.yml` (`macos-15`, commit `dc5fa48`, Run `50296321908` PASS `2/2` job → đóng `D-006`); duy trì tiếp nhận & duyệt `CR` (nếu có qua ADR mới) xuyên suốt Wave 1.
 - [ ] **M1-G1.2 (`R2` • `AG-0`):** Merge Wave 1 PR theo đúng thứ tự DAG: `lane/backend` → `lane/core-rust` (`CORE_SDK_SHA256.txt`) → `lane/watches-v1` (`WATCH_ARTIFACTS_SHA256.txt`) → `lane/mobile-ios` & `lane/mobile-android`; tag `wave-1` để 5 worktree `git rebase wave-1`.
 - [ ] **M1-G1.3 (`R2` • `AG-3` + `AG-4`):** Thay `SwiftStub`/`KotlinStub` bằng `NaviCore.xcframework` & `navi-core.aar` khớp `CORE_SDK_SHA256.txt`, xác nhận E2E kết nối Backend & 3 Watch Anchor thật.
 - [ ] **M1-G2.1 (`R3` • `AG-0` + `AG-2` + `AG-5`):** Thực thi **PoC-H1** trên `Xiaomi Smart Band 9` + `Band 9 Pro` (sideload/gỡ `.rpk` offline, 4h Soak Test `14.400` nhịp, `0` OOM/reboot, `0` `Xiaomi SmartHub`, `30s` `Auto-Yield BLE`, xác minh Non-Root Android `authKey` UX → đóng `D-001`).
