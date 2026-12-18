@@ -1,6 +1,6 @@
 # LANE_WATCHES Status — Wave 1 (Updated: 2026-12-18)
 
-- **Branch / Head:** `lane/watches-v1` (rebased/ff on `origin/main` @ `d6dedef`, `CR-AG5-001` closed; **Wave 1 3/3 Units — R3 Round-2 Hardened**)
+- **Branch / Head:** `lane/watches-v1` (rebased/ff on `origin/main` @ `d6dedef`, `CR-AG5-001` closed; **Wave 1 3/3 Units READY FOR PR — R3 Vòng 2 PASS**)
 - **Gate Result:** `python scripts/gate_local.py --strict --lane=AG-5` (diff `origin/main...HEAD` theo `.github/workflows/ci-gates.yml`) → **PASS (9/9, 0 violation)**
 - **Completed Units (Wave 1 — 75/75 Watch Tests + 30/30 Golden Traces PASS):**
   - `- [x] M1-W1 (R3 — Xiaomi Vela Single-Codebase)`:
@@ -8,7 +8,7 @@
     - Anchor `capsule.rpk` (`designWidth: 192`, 33,373 B, SHA-256 `586bbf6f...`) & `band-pro.rpk` (`designWidth: 336`, 33,385 B, SHA-256 `a1fcd2fc...`), `deviceTypeList: ["watch"]`, `hapjs.permission.DEVICE_INFO`, Safe-Boot `< 50 ms`, double-buffer `m0/m1.png`, `npm test` **29/29 PASS**, 2 vòng R3 review PASS.
   - `- [x] M1-W2 (R2 — Huawei Zero-SDK Shared Core M15 → ES5.1)`:
     - `watches/huawei-shared-core/` (0 SDK import, `target=ES5`, `lib=["ES5"]`, `noEmitHelpers=true`) xuất 8/8 file vào `watches/huawei-lite-js/shared/generated/` (lớn nhất `12,973 B < 48 KB`, 100% `acorn --ecma5` PASS, nguyên vẹn 0 sửa); `npm test` **18/18 PASS**, 2 vòng R2 review PASS.
-  - `- [x] M1-W3 (R3 — Huawei Lite Wearable M13: Anchor Watch Fit 5 + Round 466 — R3 Round-2 Hardened)`:
+  - `- [x] M1-W3 (R3 — Huawei Lite Wearable M13: Anchor Watch Fit 5 + Round 466 — R3 Vòng 2 PASS)`:
     - DevEco Studio 3.1 FA Model (`build-profile.json5` `compatible: 6`, module `apiType: "faMode"`, `config.json` `screenWindow: ["408*480"]` / `["466*466"]`, launcher `action.system.home`, `icon.png` 48×48 PNG hợp lệ, 0 `"480*408"`, 0 DevEco 6.x). Khai báo cục bộ `devDependencies.acorn`, `"test"` tự rebuild bundle trước khi test (chống PASS giả `dist/` cũ), tự dò `PYTHON`/`python3`/`python` đa nền tảng.
     - Tái sử dụng nguyên vẹn 8/8 module `shared/generated/*.js` (M1-W2) + lọc chép `shared/tokens/` (`sync-tokens.mjs` tự dọn `.svg` thừa & quét đệ quy `.ets`/`.mc`).
     - Đã khắc phục dứt điểm 100% lỗi soát chéo R3 Vòng 1 (4 BLOCKER, 5 MAJOR, toàn bộ MINOR):
@@ -16,10 +16,10 @@
       - `p2p_bridge.js` bổ sung `sessionEpoch` chống race `stop()`→`start()` trên mọi callback/timer (không gọi nhầm `unregisterReceiver` trên `P2pClient` chung của phiên mới), re-sync brightness khi `start()` lại, chặn `handleIncomingMessage()` khi `!started`, thêm `onSendProgress: function () {}`, dùng `nowFn()` trong `onScreenPolicyChange`.
       - `nav_page.js` dọn sạch `bootCtrl` & `bridge` cũ ngay trong `onInit()`, bảo vệ `bridge` null trong `runDeferredBoot()`, bỏ vẽ `<canvas>` khi `!isVisible`, reset `prevShowCanvas` + `renderer.resetThrottle()` trong `onHide()` để `onShow()` luôn vẽ lại kể cả khi remount async, lên lịch repaint 1-shot sau resize (`DOM_PAINT_DELAY_MS`), chuyển tiếp `peerPkgName`/`peerFingerPrint`, hiển thị `bootStatusText` / trạng thái offline ở Idle & đồng bộ cỡ chữ đồng hồ Splash/Idle.
       - Xoay 4 góc (`0°/90°/180°/270°`) & safe-area: bỏ class chết `.rot-*` và cú pháp trộn class HML, đồng bộ bố cục + `<canvas>` + `rotateManeuverGlyph`, cột HUD `28%` landscape dùng `speed-col-land`/`radar-box-land` dọc gọn (0 tràn ngang), Portrait `.radar-box` dạng hàng gọn + mở Step List ẩn thân nav (`showNavBody`) để 6 bước không bao giờ tràn dọc trên cả Fit 5 (`428 px`) & Round (`372 px`), tính dây cung Round 466 chính xác qua `computeRoundChordWidth` (`padY`, `padY+30`, `diam-padY`) + đệm tròn `.call-banner`.
-    - Kiểm chứng: `verify-es5.mjs` (**28/28 `.js` PASS `acorn --ecma5`**, max `12,973 B < 48 KB`, mọi JS `≤ 297L`, `.hml`/`.css` `≤ 98L`, chặn `@kit.*`/`@ohos.*` & ES6 stdlib, kiểm `build-profile.json5` `compatible=6`, **15/15 negative self-tests REJECT**); `npm test` **28/28 PASS** (soak 8h Idle + 60p 1 Hz trên `trip_id` liên tục với 8 đường cap `steps=6`, bắn thật `≥ 400` xung haptic code 5 + `0x06 CallAlert`, `0` rò rỉ timer; full boot + `0x02`/`0x03`/`0x06` + `<canvas>` `render()` trong sandbox `vm` ES5 thuần).
+    - Kiểm chứng & Soát chéo R3: `verify-es5.mjs` (**28/28 `.js` PASS `acorn --ecma5`**, max `12,973 B < 48 KB`, mọi JS `≤ 297L`, `.hml`/`.css` `≤ 98L`, chặn `@kit.*`/`@ohos.*` & ES6 stdlib, kiểm `build-profile.json5` `compatible=6`, **15/15 negative self-tests REJECT**); `npm test` **28/28 PASS** (soak 8h Idle + 60p 1 Hz trên `trip_id` liên tục với 8 đường cap `steps=6`, bắn thật `≥ 400` xung haptic code 5 + `0x06 CallAlert`, `0` rò rỉ timer; full boot + `0x02`/`0x03`/`0x06` + `<canvas>` `render()` trong sandbox `vm` ES5 thuần); R3 Vòng 2 `brand-spec-reviewer` **PASS** & `brand-code-reviewer` **APPROVED** (0 BLOCKER, 0 MAJOR).
     - Niêm phong bất biến đa nền tảng (`ZIP_STORED` tránh lệch `zlib` vs `zlib-ng` giữa Windows/Linux/macOS, `ZipInfo.create_system=3`, `create_version=20`, `extract_version=20`) trong `watches/WATCH_ARTIFACTS_SHA256.txt`: `entry-rect-408x480-unsigned-bundle.zip` (`436d1b7c...`, 138,768 B) & `entry-round-466x466-unsigned-bundle.zip` (`110c7fa5...`, 138,164 B) — chờ DevEco 3.1 IDE & chứng chỉ Huawei Enterprise ký `.hap`/`.app` ở Wave 2 (`PoC-H2` / `D-002`).
 - **In Progress / Blockers:**
-  - Chờ soát chéo R3 Vòng 2 (`brand-spec-reviewer` & `brand-code-reviewer` PASS chính thức), CI GitHub Actions `ci-gates.yml` xanh & chủ dự án duyệt mở PR Wave 1 vào `main` theo DAG (`M1-G1.2`).
+  - Wave 1 AG-5 đã hoàn tất 3/3 Unit (`M1-W1`, `M1-W2`, `M1-W3`) và đạt R3 Vòng 2 PASS/APPROVED; chờ xác nhận CI GitHub Actions `ci-gates.yml` xanh & chủ dự án duyệt mở PR Wave 1 vào `main` theo DAG (`M1-G1.2`).
 - **Contract / Governance Change Requests (`CR`):**
   - `CR-AG5-001` (`scripts/gate_watch_safety.py:81`): **CLOSED** @ `d6dedef`.
 - **Out-of-Scope Debt Spotted:**
