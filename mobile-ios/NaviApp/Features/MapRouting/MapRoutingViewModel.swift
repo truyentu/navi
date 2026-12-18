@@ -34,6 +34,7 @@ public final class MapRoutingViewModel: ObservableObject {
     public let mapConfig: MapLibreViewportConfig
     private let coreSession: NaviCoreSessionProtocol
     private let apiClient: NaviApiClientProtocol
+    private let locationService: BackgroundLocationService?
     private let catalog: NaviErrorCatalog
     private let nowEpochSec: () -> Int64
     private var routeRequestSeq: UInt64 = 0
@@ -46,12 +47,14 @@ public final class MapRoutingViewModel: ObservableObject {
     public init(
         coreSession: NaviCoreSessionProtocol,
         apiClient: NaviApiClientProtocol,
+        locationService: BackgroundLocationService? = nil,
         catalog: NaviErrorCatalog = .shared,
         mapConfig: MapLibreViewportConfig = MapLibreViewportConfig(),
         nowEpochSec: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970) }
     ) {
         self.coreSession = coreSession
         self.apiClient = apiClient
+        self.locationService = locationService
         self.catalog = catalog
         self.mapConfig = mapConfig
         self.nowEpochSec = nowEpochSec
@@ -155,6 +158,8 @@ public final class MapRoutingViewModel: ObservableObject {
             let tid = try coreSession.startTrip(routeIndex: selectedIndex)
             activeTripId = tid
             bannerError = nil
+            let title = selectedCandidate?.steps.first?.streetName ?? "Hành trình Navi"
+            locationService?.startTracking(tripId: tid, routeTitle: title)
             return tid
         } catch {
             bannerError = catalog.resolve(error: error)
@@ -163,6 +168,7 @@ public final class MapRoutingViewModel: ObservableObject {
     }
 
     public func stopActiveTrip() {
+        locationService?.stopTracking()
         coreSession.stopTrip()
         activeTripId = nil
     }
