@@ -46,7 +46,7 @@ final class PacedAsyncBleCentralClient: BleCentralClientProtocol {
     }
 
     func writeChunkTo005E(_ chunk: Data) throws {
-        if yieldDuringWrite { Thread.yield() }
+        if yieldDuringWrite { Thread.sleep(forTimeInterval: 0.0001) }
         var shouldTriggerBackpressure = false
         lock.lock()
         _writeAttempts += 1
