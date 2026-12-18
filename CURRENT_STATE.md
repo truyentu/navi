@@ -5,11 +5,11 @@
 ## 1. Tóm tắt Vị trí Hiện tại
 | Thuộc tính | Giá trị hiện tại |
 | :--- | :--- |
-| **Cột mốc hiện hành** | **`M1 / Wave 1` ACTIVE (`CR-AG5-001` đóng @ `d6dedef`, `ADR-006` chốt giữ đóng băng `contracts-v1.0.0`)** → Chủ dự án đã duyệt checkpoint **`R3`** cho `M1-B1`, `M1-C1`, `M1-C2`, `M1-W1`; 5 worker chạy nốt unit Wave 1 trước khi mở hàng đợi merge DAG (`0/5` lane sẵn sàng merge) |
+| **Cột mốc hiện hành** | **`M1 / Wave 1 → MỞ HÀNG ĐỢI MERGE DAG (M1-G1.2)`** → Chủ dự án đã duyệt checkpoint **`R3`** cho `M1-B1`, `M1-C1..C3`, `M1-W1`; bắt đầu merge **Nút #1 `lane/backend` (`1c2a197`)** vào `main`; `M1-W3` & `M1-I3` vừa đẩy chờ kiểm toán R3 |
 | **Đặc tả gốc đã duyệt** | [docs/design-spec-v1.md](docs/design-spec-v1.md) (`v1.2`, `452` dòng — đã đồng bộ 4 Anchor Models) |
-| **Trạng thái Git & Worktree** | Nhánh `main` (`d6dedef` + `ADR-006`), tag **`contracts-v1.0.0` (`f7acb7e`)**; 5 nhánh `origin/lane/*` đều xanh `ci-gates` (`0` vi phạm Write Scope, `0` PR mở); `lane/watches-v1` đã ff lên `d6dedef`, 4 nhánh còn lại sẽ rebase khi mở PR Wave 1 |
-| **Trạng thái `contracts/`** | **FROZEN (`contracts-v1.0.0` suốt Wave 1 theo [ADR-006](docs/decisions/ADR-006-wave1-contracts-freeze-and-v101-cr-deferral.md)):** `contracts/CONTRACTS_SHA256.txt` (`23` files, `d3a3093`) nguyên vẹn trong `.audit/protected_checksums.sha256`; `CR-B1-01/02` gom sang `v1.0.1` (`D-009`) |
-| **Trạng thái `gate_local`** | **ACTIVE & SEALED (`d6dedef`):** `gate_local.py --strict --lane=AG-0` PASS (`9/9`), CI `ubuntu-latest` (`50314337114`) & `macos-15` (`50296321908`) PASS; `ios-build` `50315415076` (`lane/mobile-ios @ 3f79cdb`) job Rust PASS, job Swift đang `queued` |
+| **Trạng thái Git & Worktree** | Nhánh `main` (đang merge DAG `M1-G1.2`), tag **`contracts-v1.0.0` (`f7acb7e`)**; `5/5` nhánh `origin/lane/*` đều xanh `ci-gates` (`0` vi phạm Write Scope); `lane/backend` đã rebase lên `9c591b8` |
+| **Trạng thái `contracts/`** | **FROZEN (`contracts-v1.0.0` suốt Wave 1 theo [ADR-006](docs/decisions/ADR-006-wave1-contracts-freeze-and-v101-cr-deferral.md)):** `contracts/CONTRACTS_SHA256.txt` (`23` files, `d3a3093`) nguyên vẹn trong `.audit/protected_checksums.sha256`; `CR-B1-01/02/B3-01` gom sang `v1.0.1`/`M2` (`D-009`) |
+| **Trạng thái `gate_local`** | **ACTIVE & SEALED (`d6dedef`):** `gate_local.py --strict --lane=AG-0` PASS (`9/9`), `main` CI `50319087047` PASS, `macos-15` `50320536857` (`M1-I2`, `31/31` XCTest) PASS; `50324422142` (`M1-I3`) đang chạy |
 | **Kế hoạch Sóng Kế tiếp** | **`M1 / Wave 1–2` READY:** [docs/roadmap/M1_v1_anchors/PLAN.md](docs/roadmap/M1_v1_anchors/PLAN.md) + `TASKS.md` + `ACCEPTANCE.md` & 5 [docs/lanes/LANE_*.md](docs/lanes/LANE_BACKEND.md) đã điền đủ task Wave 1 |
 | **Chiến lược 4 Anchor Model** | **Đợt 1 (`v1.0`):** `Band 9` + `Band 9 Pro` (Xiaomi) & `Watch Fit 5` (Huawei) • **Đợt 2 (`v1.1`):** `Bip 6` (Amazfit) & `Forerunner 165` (Garmin) |
 
