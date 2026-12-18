@@ -1,9 +1,11 @@
 import Foundation
 
-private struct PendingP2pSlot {
-    let base64Utf8: Data
-    let isCriticalP0: Bool
-    let enqueuedAtMs: UInt64
+private struct PendingP2pSlot { let base64Utf8: Data; let isCriticalP0: Bool; let enqueuedAtMs: UInt64 }
+private struct QueuedSdkDispatch { let payload: Data; let token: UInt64; let startedAtMs: UInt64 }
+private struct CompletionPost {
+    let drain: Bool
+    let successCb: (() -> Void)?
+    let failure: FailureSideEffects?
 }
 
 private struct FailureSideEffects {
@@ -17,26 +19,31 @@ public final class WearEngineBridge {
     public static let defaultMaxBase64Chars: Int = 1_024
     public static let defaultMaxAppSwitchRetries: Int = 2
 
+    public static func monotonicNowMs() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+
     private let lock = NSLock()
     private let sdkClient: WearEngineSdkClientProtocol
     private let forceUnlockMs: UInt64
     private let maxBase64Chars: Int
     private let maxAppSwitchRetries: Int
-    private let nowMsProvider: (() -> UInt64)?
+    private let nowMsProvider: () -> UInt64
 
     private var _state: WearEngineBridgeState = .idle
-    private var _isTransferring: Bool = false
-    private var _currentInFlightCount: Int = 0
-    private var _maxObservedInFlight: Int = 0
-    private var _appSwitchPromptCount: Int = 0
-    private var _stuckRecoveryCount: Int = 0
-    private var _droppedStaleCount: Int = 0
+    private var _isTransferring = false
+    private var _currentInFlightCount = 0
+    private var _maxObservedInFlight = 0
+    private var _appSwitchPromptCount = 0
+    private var _stuckRecoveryCount = 0
+    private var _droppedStaleCount = 0
     private var _lastError: WearEngineBridgeError?
     private var _onDecodedWatchBytes: ((Data) -> Void)?
     private var _onBridgeError: ((WearEngineBridgeError) -> Void)?
+    private var _onSendSucceeded: (() -> Void)?
     private var inFlightStartedAtMs: UInt64?
     private var activeTransferToken: UInt64 = 0
     private var pendingSlot: PendingP2pSlot?
+    private var queuedDispatch: QueuedSdkDispatch?
+    private var isDispatchingToSdk = false
 
     private func withLock<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
 
@@ -48,6 +55,7 @@ public final class WearEngineBridge {
     public var stuckRecoveryCount: Int { withLock { _stuckRecoveryCount } }
     public var droppedStaleCount: Int { withLock { _droppedStaleCount } }
     public var lastError: WearEngineBridgeError? { withLock { _lastError } }
+
     public var onDecodedWatchBytes: ((Data) -> Void)? {
         get { withLock { _onDecodedWatchBytes } }
         set { withLock { _onDecodedWatchBytes = newValue } }
@@ -56,13 +64,17 @@ public final class WearEngineBridge {
         get { withLock { _onBridgeError } }
         set { withLock { _onBridgeError = newValue } }
     }
+    public var onSendSucceeded: (() -> Void)? {
+        get { withLock { _onSendSucceeded } }
+        set { withLock { _onSendSucceeded = newValue } }
+    }
 
     public init(
         sdkClient: WearEngineSdkClientProtocol = UnlinkedWearEngineSdkClient(),
         forceUnlockMs: UInt64 = defaultForceUnlockMs,
         maxBase64Chars: Int = defaultMaxBase64Chars,
         maxAppSwitchRetries: Int = defaultMaxAppSwitchRetries,
-        nowMsProvider: (() -> UInt64)? = nil
+        nowMsProvider: @escaping () -> UInt64 = WearEngineBridge.monotonicNowMs
     ) {
         self.sdkClient = sdkClient
         self.forceUnlockMs = max(100, min(5_000, forceUnlockMs))
@@ -92,14 +104,7 @@ public final class WearEngineBridge {
                     self._lastError = nil
                     return nil
                 }
-                // Fence & unlock any wedged in-flight transfer so state and isTransferring never diverge
-                if self._isTransferring {
-                    self.activeTransferToken &+= 1
-                    self._isTransferring = false
-                    self._currentInFlightCount = 0
-                    self.inFlightStartedAtMs = nil
-                    self.pendingSlot = nil
-                }
+                if self._isTransferring { self.fenceAndClearInFlightLocked() }
                 return self.applySdkFailureLocked(code)
             }
             if let effects { self.runFailureSideEffectsUnlocked(effects) }
@@ -127,22 +132,22 @@ public final class WearEngineBridge {
         }
         let payload = Data(b64String.utf8)
 
-        let (dispatchToken, outcome): (UInt64?, WearEngineSendOutcome) = withLock {
+        let (shouldDrain, outcome): (Bool, WearEngineSendOutcome) = withLock {
             if _isTransferring {
                 if let existing = pendingSlot, existing.isCriticalP0 && !isCriticalP0 {
                     _droppedStaleCount += 1
-                    return (nil, .queuedLatestOnly(replacedPrevious: false))
+                    return (false, .queuedLatestOnly(replacedPrevious: false))
                 }
                 let replaced = (pendingSlot != nil)
                 if replaced { _droppedStaleCount += 1 }
                 pendingSlot = PendingP2pSlot(base64Utf8: payload, isCriticalP0: isCriticalP0, enqueuedAtMs: nowMs)
-                return (nil, .queuedLatestOnly(replacedPrevious: replaced))
+                return (false, .queuedLatestOnly(replacedPrevious: replaced))
             }
-            return (reserveInFlightLocked(startedAtMs: nowMs), .dispatched(base64Chars: payload.count))
+            let token = reserveInFlightLocked(startedAtMs: nowMs)
+            queuedDispatch = QueuedSdkDispatch(payload: payload, token: token, startedAtMs: nowMs)
+            return (true, .dispatched(base64Chars: payload.count))
         }
-        if let token = dispatchToken {
-            invokeSdkSendUnlocked(payload, token: token, startedAtMs: nowMs)
-        }
+        if shouldDrain { drainSdkDispatchIfNeeded() }
         return outcome
     }
 
@@ -152,11 +157,7 @@ public final class WearEngineBridge {
             guard _isTransferring, let started = inFlightStartedAtMs,
                   nowMs >= started, (nowMs - started) >= forceUnlockMs else { return nil }
             let stalled = nowMs - started
-            activeTransferToken &+= 1
-            _isTransferring = false
-            _currentInFlightCount = 0
-            inFlightStartedAtMs = nil
-            pendingSlot = nil
+            fenceAndClearInFlightLocked()
             _state = .updatingStuck
             _stuckRecoveryCount += 1
             let err = WearEngineBridgeError.updatingStuck(stalledMs: stalled)
@@ -170,15 +171,16 @@ public final class WearEngineBridge {
 
     public func resetStuckSession(nowMs: UInt64) {
         withLock {
-            activeTransferToken &+= 1
-            _isTransferring = false
-            _currentInFlightCount = 0
-            inFlightStartedAtMs = nil
-            pendingSlot = nil
+            fenceAndClearInFlightLocked()
             _state = .ready
             _lastError = nil
         }
         ping(nowMs: nowMs)
+    }
+
+    private func fenceAndClearInFlightLocked() {
+        activeTransferToken &+= 1; _isTransferring = false; _currentInFlightCount = 0
+        inFlightStartedAtMs = nil; pendingSlot = nil; queuedDispatch = nil
     }
 
     private func reserveInFlightLocked(startedAtMs: UInt64) -> UInt64 {
@@ -191,15 +193,29 @@ public final class WearEngineBridge {
         return activeTransferToken
     }
 
-    private func invokeSdkSendUnlocked(_ base64Utf8: Data, token: UInt64, startedAtMs: UInt64) {
-        sdkClient.sendP2pMessage(base64Utf8) { [weak self] code in
-            self?.handleSendCompletion(token: token, code: code, startedAtMs: startedAtMs)
+    // Serialized trampoline prevents pre-dispatch races & sync-completion deadlocks without holding lock across SDK calls.
+    private func drainSdkDispatchIfNeeded() {
+        var firstPass = true
+        while true {
+            let job = withLock { () -> QueuedSdkDispatch? in
+                if !firstPass { isDispatchingToSdk = false }
+                guard !isDispatchingToSdk, let next = queuedDispatch else { return nil }
+                queuedDispatch = nil
+                guard next.token == activeTransferToken, _isTransferring else { return nil }
+                isDispatchingToSdk = true
+                return next
+            }
+            firstPass = false
+            guard let job else { return }
+            sdkClient.sendP2pMessage(job.payload) { [weak self] code in
+                self?.handleSendCompletion(token: job.token, code: code, startedAtMs: job.startedAtMs)
+            }
         }
     }
 
     private func handleSendCompletion(token: UInt64, code: Int, startedAtMs: UInt64) {
-        let postAction: (next: (Data, UInt64, UInt64)?, failure: FailureSideEffects?) = withLock {
-            guard token == activeTransferToken else { return (nil, nil) }
+        let post = withLock { () -> CompletionPost in
+            guard token == activeTransferToken else { return CompletionPost(drain: false, successCb: nil, failure: nil) }
             _isTransferring = false
             _currentInFlightCount = 0
             inFlightStartedAtMs = nil
@@ -207,20 +223,24 @@ public final class WearEngineBridge {
                 _state = .ready
                 _appSwitchPromptCount = 0
                 _lastError = nil
+                let okCb = _onSendSucceeded
                 if let next = pendingSlot {
                     pendingSlot = nil
-                    let nextStart = max(nowMsProvider?() ?? 0, max(startedAtMs, next.enqueuedAtMs))
+                    let nextStart = max(nowMsProvider(), max(startedAtMs, next.enqueuedAtMs))
                     let nextToken = reserveInFlightLocked(startedAtMs: nextStart)
-                    return ((next.base64Utf8, nextToken, nextStart), nil)
+                    queuedDispatch = QueuedSdkDispatch(payload: next.base64Utf8, token: nextToken, startedAtMs: nextStart)
+                    return CompletionPost(drain: true, successCb: okCb, failure: nil)
                 }
-                return (nil, nil)
+                return CompletionPost(drain: false, successCb: okCb, failure: nil)
             }
             pendingSlot = nil
-            return (nil, applySdkFailureLocked(code))
+            queuedDispatch = nil
+            return CompletionPost(drain: false, successCb: nil, failure: applySdkFailureLocked(code))
         }
-        if let (payload, nextToken, nextStart) = postAction.next {
-            invokeSdkSendUnlocked(payload, token: nextToken, startedAtMs: nextStart)
-        } else if let effects = postAction.failure {
+        post.successCb?()
+        if post.drain {
+            drainSdkDispatchIfNeeded()
+        } else if let effects = post.failure {
             runFailureSideEffectsUnlocked(effects)
         }
     }

@@ -82,6 +82,11 @@ public final class SQLiteRideJournalStore {
         }
     }
 
+    private func requireOpenDb() throws -> OpaquePointer {
+        guard let db else { throw RideJournalError.statementFailed }
+        return db
+    }
+
     private func columnString(_ stmt: OpaquePointer, _ idx: Int32) -> String {
         guard let ptr = sqlite3_column_text(stmt, idx) else { return "" }
         return String(cString: ptr)
@@ -112,7 +117,7 @@ public final class SQLiteRideJournalStore {
             note_vi TEXT NOT NULL
         );
         """
-        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+        guard sqlite3_exec(try requireOpenDb(), sql, nil, nil, nil) == SQLITE_OK else {
             throw RideJournalError.statementFailed
         }
     }
@@ -124,7 +129,7 @@ public final class SQLiteRideJournalStore {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+        guard sqlite3_prepare_v2(try requireOpenDb(), sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
             throw RideJournalError.statementFailed
         }
         defer { sqlite3_finalize(stmt) }
@@ -155,7 +160,7 @@ public final class SQLiteRideJournalStore {
     public func fetchRides() throws -> [RideRecord] {
         let sql = "SELECT id, title, started_at, ended_at, distance_km, moving_s, stopped_s, avg_kph, max_kph, cams_passed, fuel_l, energy_kwh, waypoints_json FROM rides ORDER BY started_at DESC;"
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+        guard sqlite3_prepare_v2(try requireOpenDb(), sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
             throw RideJournalError.statementFailed
         }
         defer { sqlite3_finalize(stmt) }
@@ -190,18 +195,19 @@ public final class SQLiteRideJournalStore {
     @discardableResult
     public func pruneRides(olderThanDays days: Int, referenceDate: Date = Date()) throws -> Int {
         let cutoff = referenceDate.timeIntervalSince1970 - Double(max(1, days)) * 86_400.0
+        let openDb = try requireOpenDb()
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "DELETE FROM rides WHERE started_at < ?;", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+        guard sqlite3_prepare_v2(openDb, "DELETE FROM rides WHERE started_at < ?;", -1, &stmt, nil) == SQLITE_OK, let stmt else {
             throw RideJournalError.statementFailed
         }
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_double(stmt, 1, cutoff)
         guard sqlite3_step(stmt) == SQLITE_DONE else { throw RideJournalError.statementFailed }
-        return Int(sqlite3_changes(db))
+        return Int(sqlite3_changes(openDb))
     }
 
     public func deleteAllRides() throws {
-        guard sqlite3_exec(db, "DELETE FROM rides;", nil, nil, nil) == SQLITE_OK else {
+        guard sqlite3_exec(try requireOpenDb(), "DELETE FROM rides;", nil, nil, nil) == SQLITE_OK else {
             throw RideJournalError.statementFailed
         }
     }
@@ -209,7 +215,7 @@ public final class SQLiteRideJournalStore {
     public func saveParkedPin(_ pin: ParkedVehiclePin) throws {
         let sql = "INSERT OR REPLACE INTO parked_pin (id, lat, lon, saved_at, note_vi) VALUES (1, ?, ?, ?, ?);"
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+        guard sqlite3_prepare_v2(try requireOpenDb(), sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
             throw RideJournalError.statementFailed
         }
         defer { sqlite3_finalize(stmt) }
@@ -222,7 +228,7 @@ public final class SQLiteRideJournalStore {
 
     public func fetchParkedPin() throws -> ParkedVehiclePin? {
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT lat, lon, saved_at, note_vi FROM parked_pin WHERE id = 1;", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+        guard sqlite3_prepare_v2(try requireOpenDb(), "SELECT lat, lon, saved_at, note_vi FROM parked_pin WHERE id = 1;", -1, &stmt, nil) == SQLITE_OK, let stmt else {
             throw RideJournalError.statementFailed
         }
         defer { sqlite3_finalize(stmt) }
@@ -238,7 +244,7 @@ public final class SQLiteRideJournalStore {
     }
 
     public func clearParkedPin() throws {
-        guard sqlite3_exec(db, "DELETE FROM parked_pin WHERE id = 1;", nil, nil, nil) == SQLITE_OK else {
+        guard sqlite3_exec(try requireOpenDb(), "DELETE FROM parked_pin WHERE id = 1;", nil, nil, nil) == SQLITE_OK else {
             throw RideJournalError.statementFailed
         }
     }

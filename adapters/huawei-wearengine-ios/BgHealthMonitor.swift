@@ -15,6 +15,7 @@ public final class BgHealthMonitor {
     public let ramTier: IphoneRamTier
 
     private let lock = NSLock()
+    private let observerLifecycleLock = NSLock()
     private let notificationCenter: NotificationCenter
     private let nowMsProvider: () -> UInt64
     private var _latestAssessment: BgHealthAssessment
@@ -38,7 +39,7 @@ public final class BgHealthMonitor {
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
         notificationCenter: NotificationCenter = .default,
         autoSubscribeSystemNotifications: Bool = false,
-        nowMsProvider: @escaping () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1_000) }
+        nowMsProvider: @escaping () -> UInt64 = WearEngineBridge.monotonicNowMs
     ) {
         self.physicalMemoryBytes = physicalMemoryBytes
         self.ramTier = IphoneRamTier.classify(physicalMemoryBytes: physicalMemoryBytes)
@@ -60,7 +61,9 @@ public final class BgHealthMonitor {
     }
 
     public func startObservingSystemNotifications() {
-        stopObservingSystemNotifications()
+        observerLifecycleLock.lock()
+        defer { observerLifecycleLock.unlock() }
+        removeObserversLocked()
         var tokens: [NSObjectProtocol] = []
         #if canImport(UIKit)
         let memToken = notificationCenter.addObserver(
@@ -92,14 +95,18 @@ public final class BgHealthMonitor {
             self.reEvaluateFromSystemEvent(nowMs: self.nowMsProvider())
         }
         tokens.append(contentsOf: [thermalToken, powerToken])
-        lock.lock(); observerTokens = tokens; lock.unlock()
+        observerTokens = tokens
     }
 
     public func stopObservingSystemNotifications() {
-        lock.lock()
+        observerLifecycleLock.lock()
+        defer { observerLifecycleLock.unlock() }
+        removeObserversLocked()
+    }
+
+    private func removeObserversLocked() {
         let tokens = observerTokens
         observerTokens.removeAll()
-        lock.unlock()
         tokens.forEach { notificationCenter.removeObserver($0) }
     }
 

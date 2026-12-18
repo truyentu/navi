@@ -29,9 +29,10 @@ public final class HuaweiUwpSessionBridge {
     private let coreSession: HuaweiUwpTxSourceProtocol
     private let wearBridge: WearEngineBridge
     private let healthMonitor: BgHealthMonitor
+    private let nowMsProvider: () -> UInt64
     private var lastNonCriticalPumpMs: UInt64 = 0
     private var deferredNonCritical: TxPacket?
-    private var _pausedMapFrameDrops: Int = 0
+    private var _pausedMapFrameDrops = 0
 
     public var pausedMapFrameDrops: Int {
         lock.lock(); defer { lock.unlock() }; return _pausedMapFrameDrops
@@ -40,16 +41,24 @@ public final class HuaweiUwpSessionBridge {
     public init(
         coreSession: HuaweiUwpTxSourceProtocol,
         wearBridge: WearEngineBridge,
-        healthMonitor: BgHealthMonitor
+        healthMonitor: BgHealthMonitor,
+        nowMsProvider: @escaping () -> UInt64 = WearEngineBridge.monotonicNowMs
     ) {
         self.coreSession = coreSession
         self.wearBridge = wearBridge
         self.healthMonitor = healthMonitor
+        self.nowMsProvider = nowMsProvider
+
         self.wearBridge.onDecodedWatchBytes = { [weak self] raw in
             guard let self else { return }
+            self.healthMonitor.recordPeerHeartbeat(nowMs: self.nowMsProvider())
             self.lock.lock()
             _ = try? self.coreSession.handleWatchBytes(rawFrame: raw)
             self.lock.unlock()
+        }
+        self.wearBridge.onSendSucceeded = { [weak self] in
+            guard let self else { return }
+            self.healthMonitor.recordPeerHeartbeat(nowMs: self.nowMsProvider())
         }
     }
 
@@ -59,56 +68,86 @@ public final class HuaweiUwpSessionBridge {
         let hz = max(0.5, assessment.recommendedP2pHz)
         let minIntervalMs = UInt64((1_000.0 / hz).rounded())
 
-        let packetToSend: TxPacket? = {
+        let selection: (TxPacket, UInt64)? = { () -> (TxPacket, UInt64)? in
             lock.lock(); defer { lock.unlock() }
+            if let deferred = deferredNonCritical,
+               deferred.priority == .p2PreemptibleMap,
+               assessment.shouldPauseMapBitmapCache {
+                deferredNonCritical = nil
+                _pausedMapFrameDrops += 1
+                coreSession.ackTxFrame(seq: deferred.seq, nowMs: nowMs)
+            }
+
             let withinCooldown = lastNonCriticalPumpMs > 0
                 && nowMs >= lastNonCriticalPumpMs
                 && (nowMs - lastNonCriticalPumpMs) < minIntervalMs
 
+            func commitNonCritical(_ pkt: TxPacket) -> (TxPacket, UInt64) {
+                let prev = lastNonCriticalPumpMs
+                lastNonCriticalPumpMs = max(lastNonCriticalPumpMs, nowMs)
+                return (pkt, prev)
+            }
+
             if let pkt = coreSession.pollNextTxFrame(nowMs: nowMs) {
                 if pkt.priority == .p0Critical {
-                    return pkt
+                    return (pkt, lastNonCriticalPumpMs)
                 }
                 if pkt.priority == .p2PreemptibleMap && assessment.shouldPauseMapBitmapCache {
                     _pausedMapFrameDrops += 1
                     coreSession.ackTxFrame(seq: pkt.seq, nowMs: nowMs)
                     if !withinCooldown, let deferred = deferredNonCritical {
                         deferredNonCritical = nil
-                        return deferred
+                        return commitNonCritical(deferred)
                     }
                     return nil
                 }
                 if withinCooldown {
                     if deferredNonCritical?.priority == .p1LatestTelemetry && pkt.priority == .p2PreemptibleMap {
+                        coreSession.ackTxFrame(seq: pkt.seq, nowMs: nowMs)
                         return nil
+                    }
+                    if let replaced = deferredNonCritical {
+                        coreSession.ackTxFrame(seq: replaced.seq, nowMs: nowMs)
                     }
                     deferredNonCritical = pkt
                     return nil
                 }
-                deferredNonCritical = nil
-                return pkt
+                if let deferred = deferredNonCritical,
+                   deferred.priority == .p1LatestTelemetry,
+                   pkt.priority == .p2PreemptibleMap {
+                    // Preserve higher-priority P1 over newly polled P2 when cooldown expires.
+                    deferredNonCritical = pkt
+                    return commitNonCritical(deferred)
+                }
+                if let superseded = deferredNonCritical {
+                    coreSession.ackTxFrame(seq: superseded.seq, nowMs: nowMs)
+                    deferredNonCritical = nil
+                }
+                return commitNonCritical(pkt)
             }
 
             if !withinCooldown, let deferred = deferredNonCritical {
-                if deferred.priority == .p2PreemptibleMap && assessment.shouldPauseMapBitmapCache {
-                    deferredNonCritical = nil
-                    _pausedMapFrameDrops += 1
-                    coreSession.ackTxFrame(seq: deferred.seq, nowMs: nowMs)
-                    return nil
-                }
                 deferredNonCritical = nil
-                return deferred
+                return commitNonCritical(deferred)
             }
             return nil
         }()
 
-        guard let pkt = packetToSend else { return nil }
+        guard let (pkt, prevNonCriticalMs) = selection else { return nil }
         let isP0 = (pkt.priority == .p0Critical)
-        let outcome = try wearBridge.sendUwpFrame(pkt.wireBytes, isCriticalP0: isP0, nowMs: nowMs)
-        lock.lock()
-        coreSession.ackTxFrame(seq: pkt.seq, nowMs: nowMs)
-        if !isP0 { lastNonCriticalPumpMs = nowMs }
-        lock.unlock()
-        return outcome
+        do {
+            let outcome = try wearBridge.sendUwpFrame(pkt.wireBytes, isCriticalP0: isP0, nowMs: nowMs)
+            lock.lock()
+            coreSession.ackTxFrame(seq: pkt.seq, nowMs: nowMs)
+            lock.unlock()
+            return outcome
+        } catch {
+            if !isP0 {
+                lock.lock()
+                if lastNonCriticalPumpMs == nowMs { lastNonCriticalPumpMs = prevNonCriticalMs }
+                lock.unlock()
+            }
+            throw error
+        }
     }
 }
