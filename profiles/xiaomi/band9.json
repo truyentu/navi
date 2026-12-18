@@ -1,0 +1,41 @@
+{
+  "model_id": "xiaomi.band9",
+  "vendor": "xiaomi_vela",
+  "archetype": "CAPSULE",
+  "resolution": [192, 490],
+  "corner_radius_px": 0,
+  "ram_budget_kb": 256,
+  "supported_platforms": ["ios", "android"],
+  "min_map_app_ver": "1.0.0",
+  "artifact_target": "capsule",
+  "transport": {
+    "max_msg_bytes": 940,
+    "ble_chunk_bytes": 244,
+    "force_unlock_ms": 800,
+    "ack_window": 4,
+    "encoding": "RAW_BINARY"
+  },
+  "render": {
+    "tier": "MICRO_BITMAP_PARTIAL",
+    "partial_viewport_portrait": [176, 200],
+    "partial_viewport_landscape": [148, 172],
+    "max_png_bytes": 2500,
+    "long_straight_freeze_m": 800,
+    "active_map_refresh_s": 4,
+    "supports_landscape_mount": true
+  },
+  "power": {
+    "default_sleep_mode": "TRUE_BLACK_OLED",
+    "keep_screen_on": true,
+    "accel_wake_interval_ms": 200
+  },
+  "haptic": {
+    "driver": "SETTIMEOUT_EMULATION",
+    "cooldown_s": 15
+  },
+  "quirks": {
+    "single_ble_session_conflict_mifitness": true,
+    "cn_fw_ascii_fallback_opt": true,
+    "ios_ble_v2_supported": true
+  }
+}

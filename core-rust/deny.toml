@@ -1,0 +1,24 @@
+# cargo-deny v2 policy for navi2 Shared Rust Core (Commercial-safe allowlist only).
+# Any copyleft, proprietary, or unlicensed crate fails closed automatically.
+
+[graph]
+all-features = false
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
