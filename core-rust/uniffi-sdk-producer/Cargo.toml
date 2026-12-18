@@ -1,0 +1,50 @@
+[package]
+name = "uniffi-sdk-producer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "navi_core"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen-cli"]
+
+[features]
+default = []
+bindgen-cli = ["dep:camino", "dep:uniffi_bindgen"]
+
+[dependencies]
+ble-v2-cleanroom = { path = "../ble-v2-cleanroom" }
+camino = { version = "1.0.8", optional = true }
+gnss-fusion = { path = "../gnss-fusion" }
+map-packer = { path = "../map-packer" }
+nav-engine = { path = "../nav-engine" }
+serde.workspace = true
+serde_json.workspace = true
+speedcam-engine = { path = "../speedcam-engine" }
+thiserror.workspace = true
+uniffi.workspace = true
+uniffi_bindgen = { version = "0.33.0", default-features = false, optional = true }
+uwp-codec-scheduler = { path = "../uwp-codec-scheduler" }
+
+[build-dependencies]
+uniffi_build.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+
+# Workspace keeps `unsafe_code = "forbid"` for all M02..M07 logic crates.
+# UniFFI's auto-generated `$OUT_DIR/navi_core.uniffi.rs` emits `#[unsafe(no_mangle)]`
+# C-ABI symbols; this FFI boundary crate denies `unsafe_code` crate-wide and applies
+# `#[forbid(unsafe_code)]` to every hand-written module/function.
+[lints.rust]
+unsafe_code = "deny"
+warnings = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
