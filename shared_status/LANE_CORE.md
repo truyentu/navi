@@ -1,23 +1,24 @@
 # LANE_CORE Status — Wave 1 (Updated: 2026-12-18)
 
-- **Branch / Head:** `lane/core-rust` @ `6470a35` (tách từ `contracts-v1.0.0` @ `f7acb7e`; `M1-C1.1` @ `5452254`, `M1-C1.2` @ `6470a35`)
+- **Branch / Head:** `lane/core-rust` @ `75a2e0c` (tách từ `contracts-v1.0.0` @ `f7acb7e`; `M1-C1` @ `5452254..6470a35`, `M1-C2` @ `cf0517c..75a2e0c`)
 - **Gate Result:** `python scripts/gate_local.py --strict --lane=AG-2` → **PASS** (`9/9` checks, `0 violation(s)`)
-- **License & Lint Gates:**
-  - `cargo test --manifest-path core-rust/Cargo.toml -p uwp-codec-scheduler -j 4` → **PASS** (`15/15` tests: `7/7` valid & `9/9` invalid `.bin` fixtures + domain bounds + 3 Anchor profiles + 3-Tier TX + Haptic Matrix + Idle Silence + 2 bài soak 4h `14.400` nhịp trên cả 3 Anchor)
-  - `cargo clippy --manifest-path core-rust/Cargo.toml -p uwp-codec-scheduler --all-targets -j 4` → **PASS** (`0` warning, `unsafe_code = "forbid"`)
+- **Workspace Verification:**
+  - `cargo test --manifest-path core-rust/Cargo.toml --workspace -j 4` → **PASS** (`29/29` tests: `uwp-codec-scheduler` 15/15, `nav-engine` 6/6, `gnss-fusion` 4/4, `speedcam-engine` 4/4)
+  - `cargo clippy --manifest-path core-rust/Cargo.toml --workspace --all-targets -j 4` → **PASS** (`0` warning, `unsafe_code = "forbid"`)
   - `cargo deny --manifest-path core-rust/Cargo.toml check licenses` → **PASS** (`licenses ok`, allowlist `MIT / Apache-2.0 / Unicode-3.0`, `0` AGPL/GPL/NONE)
   - `python tests/golden-traces/replay_runner.py --all --profiles profiles/` → **PASS** (`15/15`)
 - **R3 Cross-Review:**
-  - `brand-spec-reviewer`: **APPROVED** (0 Blocker, 0 Major, 0 Minor sau vòng soát lại)
-  - `brand-code-reviewer`: **APPROVED** (0 Blocker, 0 Major, 0 Minor sau vòng soát lại)
-  - Trạng thái R3: Sẵn sàng trình chủ dự án duyệt merge theo quy chế `AGENTS.md` §3.
+  - `M1-C1`: `brand-spec-reviewer` **APPROVED** + `brand-code-reviewer` **APPROVED** (0 Blocker/Major/Minor).
+  - `M1-C2`: `brand-spec-reviewer` **APPROVED** + `brand-code-reviewer` **APPROVED** (0 Blocker/Major/Minor).
+  - Trạng thái R3: Cả `M1-C1` & `M1-C2` đạt chuẩn kỹ thuật R3, chờ chủ dự án duyệt cuối khi chốt Wave 1 / merge theo `AGENTS.md` §3.
 - **Completed Units:**
-  - [x] `M1-C1.1` (`R3`, `5452254`): Tạo `core-rust/{Cargo.toml,deny.toml}` và 3 Anchor profiles bất biến `profiles/{xiaomi/band9.json,xiaomi/band9pro.json,huawei/fit5.json}` hợp lệ 100% `device_profile.schema.json` & PASS `15/15` Golden Trace Replay.
-  - [x] `M1-C1.2` (`R3`, `6470a35`): Implement `core-rust/uwp-codec-scheduler/` (`M05`: CRC-8/CCITT, `0x01..0x06`, `DeviceProfile` validator chặn JSON `null` & `"480*408"`, `TxScheduler` 3-Tier Latest-Only Single-In-Flight đọc `force_unlock_ms` & `max_vector_pts` từ profile, `HapticController` cooldown `≥ 15s` + presets + call mute, Zero-Spam Idle Silence, `Detach ≠ End Trip`; 0 `if model == "..."`, mọi `.rs ≤ 387L < 400L`).
+  - [x] `M1-C1` (`R3`, `5452254`, `6470a35`): Workspace `core-rust/{Cargo.toml,deny.toml}`, 3 Anchor `profiles/{xiaomi/band9.json,xiaomi/band9pro.json,huawei/fit5.json}` & crate `M05 uwp-codec-scheduler` (PASS `7/7` valid & `9/9` invalid `.bin`, 3-Tier TX, Haptic `≥ 15s`, Idle Silence, soak 4h).
+  - [x] `M1-C2` (`R3`, `cf0517c`, `2cc48db`, `75a2e0c`):
+    - `M02 nav-engine`: Pure RAM Trip FSM (`Detach ≠ End Trip`, `active_trip_id` fencing, Arrival Hysteresis `< 25m` `≥ 3s` `< 5 km/h`), Heading-aware off-route (`60°`), `EventBurstDebouncer ≥ 350ms`, Anti-ZigZag ranker, 3-Tier Anti-442 (`35m→150m→400m` + `WalkLastMile`), Online→Offline fallback `< 200 ms`, `parse_share_link` (`/maps/dir/...`, `geo:0,0?q=...`, Apple Maps, UTF-8 safe) & `normalize_vn_query` (`đ→d`, hẻm nhiều xuyệt).
+    - `M03 gnss-fusion`: ZUPT bất biến góc xoay $SO(3)$, Barometer phân tầng cầu vượt/hầm + chống rớt `None` + drift thời tiết, Doppler `TrueGps`/`ECE R39 +5%`, Dual-Stream `10 Hz` UI / `1 Hz` Watch, chặn `timestamp_ms` lùi.
+    - `M04 speedcam-engine`: Packed STR R-Tree `NVSC` v1 (`< 500 KB`, 10k cam `200 KB`, CRC-32 header+payload, `0 ms` query), lọc chống báo giả 3 lớp (dải ưu tiên 30m độc lập thứ tự), `add_personal_pin` tức thì (`0x8000_0001+`), `check_route_regulations` offline (`P.131b/c` UTC+7 + khung giờ cấm + merge trùng `rule.code`).
 - **In Progress / Blockers:**
-  - [ ] `M1-C2` (`R3`): `M02 nav-engine`, `M03 gnss-fusion`, `M04 speedcam-engine` (chưa bắt đầu — kế tiếp sau `M1-C1`).
-  - [ ] `M1-C3` (`R3`): `M06 map-packer` & `M07 ble-v2-cleanroom`.
-  - [ ] `M1-C4` (`R2`): `M08 uniffi-sdk-producer` & `CORE_SDK_SHA256.txt`.
-  - Ghi chú tích hợp cho `M1-C2`/`M1-C4`: đặt bộ debounce `≥ 350ms` cho `0x02` Event Burst P0 ở tầng sinh sự kiện trước khi gọi `TxScheduler::enqueue`.
+  - [ ] `M1-C3` (`R3`): `M06 map-packer` (Douglas-Peucker Int8 `0x03`, Partial Viewport PNG `0x04 ≤ 2,5 KB`, Long-Straight Freeze `> 800m`) & `M07 ble-v2-cleanroom` (100% clean-room BLE V2, HKDF, Step-2 HMAC `< 1 ms`, Least-Privilege `app_capability`, `Auto-Yield 30s`, MASS install/uninstall).
+  - [ ] `M1-C4` (`R2`): `M08 uniffi-sdk-producer` khớp `navi_core.udl` + `package_sdk.py` + `CORE_SDK_SHA256.txt`.
 - **Contract Change Requests (`CR`):** None
-- **Out-of-Scope Debt Spotted:** None (gợi ý lưu ý: môi trường Windows `x86_64-pc-windows-gnu` cần bản prebuilt `cargo-deny` do `zstd-sys` lỗi `ar` khi build từ source; đã cài bản release `cargo-deny 0.22.3`).
+- **Out-of-Scope Debt Spotted:** None (môi trường Windows GNU dùng `cargo-deny 0.22.3` prebuilt; Rust `1.100.1` yêu cầu `as_chunks`/`is_multiple_of` để pass `clippy::all = "deny"`, tương thích Rust `≥ 1.88`).
