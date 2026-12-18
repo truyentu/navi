@@ -1,0 +1,18 @@
+# LANE_IOS Status — Wave 1 (Updated: 2026-12-18)
+- **Branch / Head:** `lane/mobile-ios` @ `d8b6d8d` (fast-forwarded from `contracts-v1.0.0 @ f7acb7e` to `main @ 4764fdf` so `.github/workflows/ios-build.yml` triggers on push; `0` AG-0 files modified)
+- **Gate Result:** `python scripts/gate_local.py --strict --lane=AG-3` → **PASS (0 violation(s))** (all 21 `.swift` files `≤ 270L/280L`, `StoreComplianceGate` 0 external-payment/raw-error strings, `LaneScopeGate` strictly `mobile-ios/**` + `shared_status/LANE_IOS.md`)
+- **R2 Cross-Review:** `brand-spec-reviewer` → **PASS**; `brand-code-reviewer` → **GO** (all Critical `import Combine`/`@MainActor` closure fixes & Important OpenAPI/Clipboard/Redirect/Dynamic Type fixes verified)
+- **Completed / Pending CI Units:**
+  - [ ] `M1-I1` (`R2`, awaiting `macos-15` CI `ios-build.yml` green run for final `[x]`):
+    - `mobile-ios/Package.swift` (iOS 17+, Swift 5.9) consuming verified `SwiftStub` mirror (`mobile-ios/Stubs/NaviCoreStub/`, parity-tested against `sim-mock/navi-mock-core/SwiftStub/`) & `navi-mock-api` (`NaviApiClient` + `NaviApiModels` with `X-Device-Token` & OpenAPI v1 optional defaults).
+    - `Features/Errors`: bundled 31/31 `contracts/errors/error_catalog.json` (100% parity-tested), exhaustive 17/17 `NaviError` mapping, `ErrorBannerView` (Dynamic Type `200%`, 0 raw system strings).
+    - `Features/Onboarding`: `Zero-Blocker Offline Onboarding` (`OfflinePolicyDocument` 100% offline, separated `≥ 44×44 pt` checkbox/detail/CTA, Airplane Mode + Dynamic Type `200%` tests).
+    - `Features/MapRouting`, `Features/Search`, `Features/ShareExtension`: `MapLibreViewportConfig` (`1.1×` lag disabled `≤ 0.25x` + `#if canImport(MapLibre)` `MLNMapView` bridge), `442` vs `5xx/429` offline fallback, Search `320 ms` debounce + cancellation + `24h` LRU cache + `đ→d` + `63↔34` provinces, Share Extension `NSItemProvider` + redirect hop resolver + root `ClipboardBannerView` with `changeCount` dedup.
+- **In Progress / Next Units:**
+  - [ ] Verify green GitHub Actions `macos-15` (`ios-build.yml`) & `ci-gates.yml` run for `lane/mobile-ios`.
+  - [ ] `M1-I2` (`R2`): Background GNSS (`CLServiceSession`/`liveUpdates`/`CMAltimeter`), Dynamic Island + Vietnamese TTS, `WatchDashboard` + Live Preview (`clamp()`), `RideJournal` SQLite/GPX, Non-IAP 7-day Trial + Apple IAP `3.1.3(b)`.
+  - [ ] `M1-I3` (`R3`): Isolated `adapters/xiaomi-ios-blev2/` & `adapters/huawei-wearengine-ios/` + Wave 2 swap `SwiftStub` → `NaviCore.xcframework`.
+- **Contract Change Requests (`CR`):**
+  - *(Optional / Non-blocking)* Suggest `AG-0` add `sim-mock/navi-mock-core/SwiftStub/Package.swift` if direct `.package(path:)` is preferred over the parity-tested Wave 1 mirror in `mobile-ios/Stubs/NaviCoreStub/`.
+- **Out-of-Scope Debt Spotted:**
+  - `M1-I2`/Wave 2: Attach pinned `MapLibre` SPM XCFramework to compile `#if canImport(MapLibre)` `MLNMapView` polyline/puck path; align `MapRoutingViewModel` online routing through Rust Core `planRoute` when switching to `NaviCore.xcframework` (`M1-G1.3`); upgrade `SystemClipboardReader` to async `UIPasteboard.detectPatterns(for: [.probableWebURL])`.
