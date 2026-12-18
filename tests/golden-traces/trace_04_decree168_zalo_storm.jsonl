@@ -1,0 +1,13 @@
+{"ts_ms":0,"kind":"trace_meta","trace_id":"trace_04_decree168_zalo_storm","trip_id":104,"scenario":"Decree 168 alerts + Zalo outgoing vs incoming call filter + GMaps Glanceable Preview & Opt-In + P0 preemption"}
+{"ts_ms":1000,"kind":"trip_start","trip_id":104,"origin":[21.0285,105.8542],"destination":[21.0358,105.8342]}
+{"ts_ms":2000,"kind":"gnss","lat":21.0295,"lon":105.8510,"accuracy_m":5.0,"doppler_speed_mps":10.5,"accel_var":0.26,"gyro_norm":0.08,"pressure_hpa":1011.0,"heading_deg":280,"speed_limit_kph":50,"speed_limit_verified":true,"maneuver_id":3,"next_maneuver_id":1,"maneuver_dist_m":240,"street":"Trần Hưng Đạo, Hoàn Kiếm","zone_flags":49,"dist_to_dest_m":1800,"cam_candidate":{"cam_type":2,"cam_dist_m":160,"cam_heading_deg":105,"road_level_z":0,"rider_level_z":0}}
+{"ts_ms":4000,"kind":"gnss","lat":21.0310,"lon":105.8470,"accuracy_m":5.0,"doppler_speed_mps":11.0,"accel_var":0.25,"gyro_norm":0.07,"pressure_hpa":1011.0,"heading_deg":280,"speed_limit_kph":50,"speed_limit_verified":true,"maneuver_id":3,"next_maneuver_id":1,"maneuver_dist_m":160,"street":"Lý Thường Kiệt, Hoàn Kiếm","zone_flags":49,"dist_to_dest_m":1500,"cam_candidate":{"cam_type":2,"cam_dist_m":140,"cam_heading_deg":275,"road_level_z":0,"rider_level_z":0},"haptic_req":5}
+{"ts_ms":5000,"kind":"zalo_notif","app_id":1,"call_id":71,"caller":"Nguyễn Minh Quân","text":"Đang gọi...","actions":["Kết thúc"],"uses_chronometer":false,"latency_ms":90}
+{"ts_ms":6000,"kind":"zalo_notif","app_id":1,"call_id":72,"caller":"Nguyễn Minh Quân","text":"Cuộc gọi Zalo","actions":["Nghe","Từ chối"],"uses_chronometer":true,"latency_ms":95}
+{"ts_ms":7000,"kind":"zalo_notif","app_id":1,"call_id":73,"caller":"Lê Văn An","text":"Cuộc gọi nhỡ","actions":["Gọi lại"],"uses_chronometer":false,"latency_ms":85}
+{"ts_ms":8000,"kind":"zalo_notif","app_id":1,"call_id":77,"caller":"Trần Thị Thu Hà - Giao hàng Q1","text":"Cuộc gọi đến Zalo","actions":["Nghe","Từ chối"],"uses_chronometer":false,"latency_ms":135,"has_p2_queued":true}
+{"ts_ms":9500,"kind":"watch_event","trip_id":104,"event_type":17,"param1":77,"param2":0,"watch_bat_pct":78,"rssi_neg":61}
+{"ts_ms":11000,"kind":"gmaps_notif","opt_in_enabled":false,"ongoing":true,"category":"navigation","has_exit_action":true,"is_preview":false}
+{"ts_ms":12000,"kind":"gmaps_notif","opt_in_enabled":true,"ongoing":true,"category":"navigation","has_exit_action":false,"is_preview":true}
+{"ts_ms":13000,"kind":"gmaps_notif","opt_in_enabled":true,"ongoing":true,"category":"navigation","has_exit_action":true,"is_preview":false}
+{"ts_ms":15000,"kind":"trip_end","yield_after_s":35}

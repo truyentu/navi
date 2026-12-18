@@ -1,0 +1,8 @@
+{"ts_ms":0,"kind":"trace_meta","trace_id":"trace_02_tunnel_overpass","trip_id":102,"scenario":"Thu Thiem tunnel + overpass barometer level filter + offline <200ms fallback + Anti-Black-Screen Watch Guard"}
+{"ts_ms":1000,"kind":"trip_start","trip_id":102,"origin":[10.7689,106.7012],"destination":[10.7736,106.7568]}
+{"ts_ms":2000,"kind":"gnss","lat":10.7701,"lon":106.7042,"accuracy_m":6.0,"doppler_speed_mps":11.5,"accel_var":0.30,"gyro_norm":0.10,"pressure_hpa":1011.6,"heading_deg":88,"speed_limit_kph":60,"speed_limit_verified":true,"maneuver_id":1,"next_maneuver_id":12,"maneuver_dist_m":480,"street":"Cầu vượt Sài Gòn","zone_flags":0,"dist_to_dest_m":3200,"cam_candidate":{"cam_type":1,"cam_dist_m":140,"cam_heading_deg":90,"road_level_z":0,"rider_level_z":1}}
+{"ts_ms":4000,"kind":"api_fault","status_code":503,"fallback_elapsed_ms":112}
+{"ts_ms":5000,"kind":"gnss","lat":10.7710,"lon":106.7085,"accuracy_m":85.0,"doppler_speed_mps":10.0,"accel_var":0.22,"gyro_norm":0.06,"pressure_hpa":1013.4,"heading_deg":92,"speed_limit_kph":60,"speed_limit_verified":true,"maneuver_id":1,"next_maneuver_id":12,"maneuver_dist_m":360,"street":"Hầm Thủ Thiêm","zone_flags":0,"in_tunnel":true,"gps_weak":true,"dist_to_dest_m":2400}
+{"ts_ms":11000,"kind":"map_drought","drought_ms":5600}
+{"ts_ms":15000,"kind":"gnss","lat":10.7728,"lon":106.7180,"accuracy_m":7.0,"doppler_speed_mps":12.0,"accel_var":0.28,"gyro_norm":0.09,"pressure_hpa":1012.2,"heading_deg":95,"speed_limit_kph":60,"speed_limit_verified":true,"maneuver_id":12,"next_maneuver_id":6,"maneuver_dist_m":210,"street":"Mai Chí Thọ, Thủ Đức","zone_flags":1,"in_tunnel":false,"gps_weak":false,"dist_to_dest_m":1100}
+{"ts_ms":18000,"kind":"trip_end","yield_after_s":35}

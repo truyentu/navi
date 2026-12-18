@@ -34,10 +34,10 @@
 ---
 
 ## Unit `M0-U4`: Dựng 3 Bộ `sim-mock/` & 5 Bộ `tests/golden-traces/` (`Risk: R2`)
-- [ ] **U4.1 — Viết failing tests (`tests/golden-traces/test_sim_mock_and_replay.py`):** Kiểm `navi-mock-phone` xuất gói đúng golden fixtures; `navi-mock-api` trả đúng schema `200`/`442`/`429`/`503`; `replay_runner.py` chạy đủ 5 kịch bản trace trên bộ profile mẫu (Band 9, Band 9 Pro, Fit 5, GT 5, Bip 6, FR 165).
-- [ ] **U4.2 — Implement 3 bộ `sim-mock/`:** `sim-mock/navi-mock-phone/mock_phone.py`, `sim-mock/navi-mock-core/{SwiftStub/NaviCoreMock.swift,KotlinStub/NaviCoreMock.kt}`, `sim-mock/navi-mock-api/server.py`.
-- [ ] **U4.3 — Tạo 5 bộ Golden Traces thực chiến VN & `replay_runner.py`:** `trace_01_hcm_alleys.jsonl`, `trace_02_tunnel_overpass.jsonl`, `trace_03_highway_150km_4h.jsonl`, `trace_04_decree168_zalo_storm.jsonl` (gồm Zalo gọi đi vs gọi đến + GMaps Glanceable Preview), `trace_05_ble_drop_idle_8h.jsonl`.
-- [ ] **U4.4 — Kiểm PASS & Commit:** Chạy `pytest tests/golden-traces/test_sim_mock_and_replay.py -v` & `python scripts/gate_local.py --strict --lane=AG-0` → review R2 → `git commit -m "feat(sim-mock): add deterministic phone/core/api mocks and 5 VN golden traces"`.
+- [x] **U4.1 — Viết failing tests (`tests/golden-traces/test_sim_mock_and_replay.py` + `test_sim_mock_edge_cases.py`):** Chạy RED phase (`8/8` FAIL đúng lý do trước khi viết mã), phủ đủ `navi-mock-phone` khớp 7 golden fixtures `0x01..0x06`, `navi-mock-core` khớp 100% `navi_core.udl` + `public init`, `navi-mock-api` đủ 9 endpoint & `200`/`442`/`429`/`503`/`401`, và `replay_runner.py` + negative fail-closed trên 6 profile mẫu (Band 9, Band 9 Pro, Fit 5, GT 5, Bip 6, FR 165).
+- [x] **U4.2 — Implement 3 bộ `sim-mock/`:** `sim-mock/navi-mock-phone/mock_phone.py` (`243L`), `sim-mock/navi-mock-core/{SwiftStub/{NaviCoreMockTypes.swift (117L),NaviCoreMock.swift (178L)},KotlinStub/{NaviCoreMockTypes.kt (78L),NaviCoreMock.kt (173L)}}`, `sim-mock/navi-mock-api/server.py` (`219L`).
+- [x] **U4.3 — Tạo 5 bộ Golden Traces thực chiến VN & `replay_runner.py`:** `sample_profiles.json` + `trace_01_hcm_alleys.jsonl`..`trace_05_ble_drop_idle_8h.jsonl` + `watch_sim.py` (`245L`) + `replay_runner.py` (`58L`) đạt `30/30 PASS` (gồm Zalo gọi đi vs gọi đến, GMaps Opt-In & Glanceable Preview, 14.400 tick soak 4h, Auto-Yield BLE 30s & 8h Idle Silence).
+- [x] **U4.4 — Kiểm PASS & Commit:** `pytest -v` (`101/101` PASS, `0` skipped) & `python scripts/gate_local.py --strict --lane=AG-0` (`9/9` PASS) + soát chéo R2 (`brand-spec-reviewer` & `brand-code-reviewer` Vòng 2 đều PASS) → commit `M0-U4`.
 
 ---
 

@@ -1,0 +1,10 @@
+{"ts_ms":0,"kind":"trace_meta","trace_id":"trace_03_highway_150km_4h","trip_id":103,"scenario":"150km 4h (14400 ticks) endurance soak + Auto Eco >800m freeze + Detach != End Trip + trip_id fence + Haptic cooldown >=15s"}
+{"ts_ms":1000,"kind":"trip_start","trip_id":103,"origin":[20.9470,106.2540],"destination":[22.4856,103.9707]}
+{"ts_ms":2000,"kind":"gnss","lat":20.9600,"lon":106.2400,"accuracy_m":5.0,"doppler_speed_mps":13.8,"accel_var":0.25,"gyro_norm":0.05,"pressure_hpa":1010.0,"heading_deg":310,"speed_limit_kph":60,"speed_limit_verified":true,"maneuver_id":1,"next_maneuver_id":10,"maneuver_dist_m":4200,"street":"QL.4D Lào Cai","zone_flags":0,"dist_to_dest_m":148000,"haptic_req":5}
+{"ts_ms":7000,"kind":"gnss","lat":20.9650,"lon":106.2350,"accuracy_m":5.0,"doppler_speed_mps":13.8,"accel_var":0.24,"gyro_norm":0.05,"pressure_hpa":1010.0,"heading_deg":310,"speed_limit_kph":60,"speed_limit_verified":true,"maneuver_id":1,"next_maneuver_id":10,"maneuver_dist_m":4130,"street":"QL.4D Lào Cai","zone_flags":0,"dist_to_dest_m":147930,"haptic_req":5}
+{"ts_ms":10000,"kind":"watch_event","trip_id":999,"event_type":8,"param1":0,"param2":0,"watch_bat_pct":82,"rssi_neg":58}
+{"ts_ms":12000,"kind":"watch_event","trip_id":103,"event_type":9,"param1":0,"param2":0,"watch_bat_pct":82,"rssi_neg":58}
+{"ts_ms":22000,"kind":"watch_event","trip_id":103,"event_type":10,"param1":0,"param2":0,"watch_bat_pct":81,"rssi_neg":59,"resync_ms":185}
+{"ts_ms":25000,"kind":"soak_segment","ticks":14400,"step_ms":1000,"maneuver_dist_m":3500,"speed_kph_x10":480,"speed_limit_kph":60,"street":"QL.1A Quốc lộ Bắc Nam"}
+{"ts_ms":14426000,"kind":"gnss","lat":22.4820,"lon":103.9720,"accuracy_m":6.0,"doppler_speed_mps":9.5,"accel_var":0.30,"gyro_norm":0.12,"pressure_hpa":1004.5,"heading_deg":320,"speed_limit_kph":50,"speed_limit_verified":false,"maneuver_id":10,"next_maneuver_id":14,"maneuver_dist_m":320,"street":"011 Soi Tiền, Lào Cai","zone_flags":1,"dist_to_dest_m":320,"haptic_req":1}
+{"ts_ms":14430000,"kind":"trip_end","yield_after_s":35}

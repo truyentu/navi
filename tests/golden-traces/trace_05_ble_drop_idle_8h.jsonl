@@ -1,0 +1,8 @@
+{"ts_ms":0,"kind":"trace_meta","trace_id":"trace_05_ble_drop_idle_8h","trip_id":105,"scenario":"BLE drop Watchdog 5s/10s + backoff 1->2->4->8s + Auto-Yield BLE 30s + 8h Zero-Spam Idle Silence"}
+{"ts_ms":1000,"kind":"trip_start","trip_id":105,"origin":[10.7769,106.7009],"destination":[10.7880,106.7120]}
+{"ts_ms":2000,"kind":"gnss","lat":10.7790,"lon":106.7030,"accuracy_m":5.0,"doppler_speed_mps":9.0,"accel_var":0.22,"gyro_norm":0.06,"pressure_hpa":1012.0,"heading_deg":45,"speed_limit_kph":50,"speed_limit_verified":true,"maneuver_id":6,"next_maneuver_id":1,"maneuver_dist_m":310,"street":"Lê Duẩn, Quận 1","zone_flags":1,"dist_to_dest_m":1200}
+{"ts_ms":8000,"kind":"ble_drop","silence_ms":5500,"reconnect_backoff_s":[1,2]}
+{"ts_ms":13000,"kind":"ble_drop","silence_ms":10600,"reconnect_backoff_s":[1,2,4,8]}
+{"ts_ms":24000,"kind":"watch_event","trip_id":105,"event_type":10,"param1":0,"param2":0,"watch_bat_pct":70,"rssi_neg":64,"resync_ms":160}
+{"ts_ms":30000,"kind":"trip_end","yield_after_s":32}
+{"ts_ms":65000,"kind":"idle_window","duration_s":28800,"spurious_tx":0,"spurious_wakeups":0}
