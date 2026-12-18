@@ -1,37 +1,39 @@
 # DISPATCH.md — Bảng Chỉ thị Sóng từ `AG-0` cho `AG-1..AG-5`
 
-**Trạng thái:** `[ACTIVE — M1 / WAVE 1 → MỞ HÀNG ĐỢI DAG]` • **Cập nhật:** 18/12/2026 • **Người ghi duy nhất:** `AG-0` • **Trần cứng:** `≤ 120 dòng`  
-**Nền hiện hành:** `origin/main` ([ADR-006](../decisions/ADR-006-wave1-contracts-freeze-and-v101-cr-deferral.md), [Wave 2 Runbook](../plans/m1-wave2-integration-runbook.md), [PoC-H1/H2 Template](../plans/m1-poc-h1-h2-report.md)) • **Contracts:** **`contracts-v1.0.0` ĐÓNG BĂNG suốt Wave 1**.
+**Trạng thái:** `[ACTIVE — DAG M1-G1.2: 4/5 NÚT ĐÃ MERGE • CÒN DUY NHẤT AG-3 VÁ R3]` • **Cập nhật:** 19/12/2026 • **Trần:** `≤ 120L`  
+**Nền hiện hành:** `origin/main` ([ADR-006](../decisions/ADR-006-wave1-contracts-freeze-and-v101-cr-deferral.md), [Wave 2 Runbook](../plans/m1-wave2-integration-runbook.md)) • **Contracts:** **`contracts-v1.0.0` ĐÓNG BĂNG suốt Wave 1**.
 
-> **Cách worker đọc nhanh:** `git fetch origin main && git show origin/main:docs/lanes/DISPATCH.md` *(hoặc đọc trực tiếp `..\navi2\docs\lanes\DISPATCH.md`)*.
-
----
-
-## Luật chung Đang Áp dụng cho Cả 5 Lane
-1. **Đóng băng `contracts-v1.0.0` (`ADR-006`):** Giữ nguyên `23` file hợp đồng & `31` mã `error_catalog.json` suốt Wave 1; `CR-B1-01`, `CR-B1-02`, `CR-B3-01` gom vào `D-009` (`v1.0.1` / `M2`).
-2. **Thứ tự Merge DAG (`M1-G1.2`):** **`[x] lane/backend` (Nút #1 ĐÃ MERGE vào `main`)** → `lane/core-rust` (**Nút #2 kế tiếp**) → `lane/watches-v1` → `lane/mobile-ios` & `lane/mobile-android`.
+> **Cách worker đọc nhanh:** `git fetch origin main && git show origin/main:docs/lanes/DISPATCH.md` *(hoặc `..\navi2\docs\lanes\DISPATCH.md`)*.
 
 ---
 
-## Chỉ thị Riêng Từng Lane
+## Trạng thái Hàng đợi Merge DAG (`M1-G1.2`)
+- **`[x]` Nút #1 `lane/backend` (`AG-1`):** **ĐÃ MERGE** (`238fb39`, CI `50326538597` PASS) → **Nghỉ chờ `tag wave-1`**.
+- **`[x]` Nút #2 `lane/core-rust` (`AG-2`):** **ĐÃ MERGE** (`947550b`, `68/68` cargo test, CI `50354658200` PASS) → **Nghỉ chờ `tag wave-1`**.
+- **`[x]` Nút #3 `lane/watches-v1` (`AG-5`):** **ĐÃ MERGE** (`9064f42`, `WATCH_ARTIFACTS_SHA256.txt` 4 hash, CI `50354862376` PASS) → **Nghỉ chờ `tag wave-1`**.
+- **`[x]` Nút #4b `lane/mobile-android` (`AG-4`):** **ĐÃ MERGE** (`4f18916`, `153/153` test, `gate_local 9/9` PASS) → **Nghỉ chờ `tag wave-1`**.
+- **`[ ]` Nút #4a `lane/mobile-ios` (`AG-3`):** **CHẶN FAIL-CLOSED** — `macos-15` Run `50348894239` PASS & `brand-spec-reviewer` **PASS**, nhưng **`brand-code-reviewer` REJECTED (`1` Blocker + `2` Major)**. Chỉ cần `AG-3` vá sạch 3 lỗi dưới đây là `AG-0` re-verify → merge #4a → gắn **`tag wave-1`**!
 
-### `AG-1` (`lane/backend` @ `1c2a197` — **ĐÃ MERGE NÚT #1 DAG VÀO `main`**)
-- **Trạng thái:** **DONE WAVE 1 (`3/3` units, `9/9` endpoint, `29/29` test PASS trên `main`)**. Nghỉ chờ tag `wave-1` rồi `git rebase wave-1` sang Wave 2 (E2E với Mobile/Core thật).
+---
 
-### `AG-2` (`lane/core-rust` @ `a9a1995` — Xong `3/4`: `M1-C1..C3` ĐÃ DUYỆT R3, còn `M1-C4`)
-- **R3 Sign-Off:** Chủ dự án **ĐÃ DUYỆT R3 toàn bộ `M1-C1`, `M1-C2` và `M1-C3` (`a9a1995`)**!
-- **Hành động ngay:** Hoàn tất **`M1-C4` (`R2`)** (`uniffi-sdk-producer` khớp 100% `navi_core.udl` + `core-rust/scripts/package_sdk.py` + `core-rust/CORE_SDK_SHA256.txt`), rebase `origin/main`, PASS `cargo test --workspace -j 4` + `cargo deny check licenses` + `gate_local --strict --lane=AG-2`, cập nhật `LANE_CORE.md` → mở PR **Nút #2 DAG**.
+## Chỉ thị Vá Bắt buộc R3 cho `AG-3` (`lane/mobile-ios` @ `86ea8703`)
 
-### `AG-5` (`lane/watches-v1` @ `bad5bd5` — Xong `3/3` code: `M1-W1..W3`, chờ R3 `M1-W3` & DAG #3)
-- **Trạng thái:** `M1-W1` **ĐÃ DUYỆT R3**; `M1-W2` PASS; `M1-W3` (`bad5bd5`, `ci-gates` `50325173493` PASS, `WATCH_ARTIFACTS_SHA256.txt` có đủ 2 `.rpk` + 2 bundle Fit 5/Round 466) đang chờ `AG-0` kiểm toán R3 & chủ dự án duyệt R3.
-- **Hành động ngay:** Rebase `origin/main` (sau khi Nút #1/#2 merge), giữ sẵn `LANE_WATCHES.md` và chờ `AG-0` gọi vào **Nút #3 DAG** ngay sau `lane/core-rust`.
+### Bắt buộc sửa (`1` Blocker + `2` Major — kèm 3 unit test hồi quy)
+1. **`[B-1]` Self-deadlock tái nhập trên `txWriteLock` (`BleV2Transport.swift:9,93-95`, `BleV2TransportTx.swift:57-65,90-105`, `CoreBluetoothCentralClient.swift:160-169`):**
+   - `txWriteLock` (`NSLock` không đệ quy) đang bị giữ xuyên qua `central.writeChunkTo005E(chunk)`. Trên `LiveCoreBluetoothCentralClient` `.withoutResponse` khi `canSendWriteWithoutResponse == true`, callback `_onDidCompleteWrite005E` chạy đồng bộ trên cùng thread → `handleWriteCompleted` gọi `onWriteCapacityAvailable?()` khi `txWriteLock` vẫn khóa → caller bơm frame kế bị **deadlock vĩnh viễn** (và bắn capacity sớm giữa frame đa chunk).
+   - **Sửa:** Không gọi `onWriteCapacityAvailable` bên trong `txWriteLock` (ghi cờ/dispatch sau khi `txWriteLock.unlock()`), thêm regression test re-entrant `onWriteCapacityAvailable` với `syncAckWrites = true`.
+2. **`[M-1]` CoreBluetooth `willRestoreState` API MISUSE & xóa peripheral khi chưa `.poweredOn` (`CoreBluetoothCentralClient.swift:187-226`):**
+   - `willRestoreState` chạy trước `.poweredOn` (thường ở `.unknown`) nhưng lại gọi ngay `setNotifyValue`/`discoverServices`; đồng thời `centralManagerDidUpdateState` xóa sạch `activePeripheral` ở trạng thái `.unknown` và không chạy lại discovery khi lên `.poweredOn`.
+   - **Sửa:** Chỉ `clearActivePeripheralLocked()` ở `.poweredOff`/`.unauthorized`/`.unsupported`/`.resetting` (không xóa ở `.unknown`); lưu `pendingRestoreDiscovery` và chỉ chạy `discoverServices`/`setNotifyValue` khi `central.state == .poweredOn`; thêm regression test chuỗi `willRestoreState → didUpdateState(.unknown) → didUpdateState(.poweredOn)`.
+3. **`[M-2]` Lệch AES-CCM TX nonce & gãy framing SPP khi drop/abort sau `bleV2EncryptFrame` (`BleV2TransportTx.swift:90-114,128-149`):**
+   - Gọi `core.bleV2EncryptFrame` (tăng TX nonce trong Rust Core) trước khi chắc chắn `split.count` (gồm overhead tag/header) vừa `maxPendingChunks` hoặc gửi trọn vẹn; nếu ném `.queueFull` giữa chừng mà vẫn giữ `_state == .authenticated` → lệch nonce AES-CCM vĩnh viễn.
+   - **Sửa:** Dự phòng overhead mã hóa trước khi gọi `bleV2EncryptFrame` (nhánh non-blocking), và nếu lỗi/abort sau khi đã encrypt (hoặc đã ghi `written > 0` chunk) thì chuyển phiên sang `.linkLost` yêu cầu re-handshake; thêm regression test xác nhận `.linkLost` khi drop/abort sau encrypt.
 
-### `AG-3` (`lane/mobile-ios` @ `20dcd6d` — Đã push `M1-I3`, chờ `macos-15` CI & R3)
-- **Trạng thái:** `M1-I1..I2` PASS (`50320536857` `31/31` XCTest); vừa push `M1-I3` (`20dcd6d`, `ci-gates` `50324422061` PASS, `macos-15` `50324422142` đang chạy).
-- **Hành động ngay:** Chờ xanh `macos-15` `50324422142`, chạy 2 reviewer R3 cho `M1-I3`, xác nhận đã xử lý **`D-010`** (full 11-field `profiles/xiaomi/band9.json` trong `NaviApp.swift` + `weakGnssAccuracyThresholdM = 30.0` + framing `@system.interconnect` khớp `vela_bridge.js`), cập nhật `LANE_IOS.md` & rebase `origin/main` để chờ **Nút #4a DAG**.
+### Khuyến nghị tiện tay sửa cùng đợt (Minor)
+- `m-1`: Cập nhật `_state` handshake trước/nguyên tử với write & kiểm tra `error != nil` từ `onDidCompleteWrite005E` (`BleV2Transport.swift:93,195,243`).
+- `m-2`: Gọi `stopScan()` khi `didConnect` & disconnect rõ nếu thiếu `0xFE95`/`005E`/`005F` (`CoreBluetoothPeripheralDelegate.swift:14-47`).
+- `m-3`: Ưu tiên `sawMaskedInStructuredColumn` khi JSON chứa `authKey: "****"` & bỏ qua virtual table khi quét SQLite (`MiFitnessSqlitePicker.swift:147-197`).
+- `m-4` + `Spec Minor`: Đồng bộ `defaultForceUnlockMs = 1_500` & trần `maxBase64Chars <= 1_024` (`WearEngineBridge.swift:18,81`), tránh trộn clock `nowMsProvider()` với `nowMs` caller (`WearEngineBridge.swift:229`), và cập nhật `shared_status/LANE_IOS.md` khớp HEAD + Run CI xanh mới nhất.
 
-### `AG-4` (`lane/mobile-android` @ `7fcc016` — Xong `2/3`: `M1-A1..A2`, còn `M1-A3`)
-- **Trạng thái:** `M1-A2` (`R2`, FGS 3DMA, Zalo/GMaps, OEM Wizard, WatchDashboard, RideJournal) **PASS** (`40/40` playStore + `37/37` directAppGallery, CI `50321345367`).
-- **Hành động ngay (`M1-A3` `R3` + khóa `D-010`):**
-  1. Thay `DEFAULT_PROFILE_JSON` rút gọn trong `NaviCoreGateway.kt` bằng full JSON 11 trường khớp `profiles/xiaomi/band9.json`.
-  2. Triển khai 2 adapter tách rời `adapters/xiaomi-android-xms/` & `adapters/huawei-wearengine-android/` (khớp framing `@system.interconnect` với `AG-5`), rebase `origin/main`, PASS Gradle unit/assemble 2 flavor + `gate_local --strict --lane=AG-4` & mở PR **Nút #4b DAG**.
+### Xác nhận sau khi sửa (`AG-3`)
+- Push `origin/lane/mobile-ios`, xác nhận xanh cả `ci-gates.yml` (`gate_local --strict --lane=AG-3`) lẫn `macos-15` `ios-build.yml` (`xcodebuild test`), rồi báo `AG-0` re-verify & chốt **`tag wave-1`**!
