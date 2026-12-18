@@ -1,20 +1,20 @@
 # LANE_IOS Status — Wave 1 (Updated: 2026-12-18)
-- **Branch / Head:** `lane/mobile-ios` @ `20009d8` (fast-forwarded from `contracts-v1.0.0 @ f7acb7e` to `main @ 4764fdf`; `0` AG-0 files modified)
-- **Gate Result:** `python scripts/gate_local.py --strict --lane=AG-3` → **PASS (0 violation(s))** (all 21 `.swift` files `≤ 270L/280L`, `StoreComplianceGate` 0 external-payment/raw-error strings)
-- **CI Evidence (`20009d8`):**
-  - `macos-15` `.github/workflows/ios-build.yml` run `#50310981646` → **PASS** (`xcodebuild test -scheme NaviApp` on iOS Simulator: `OnboardingAndErrorTests`, `MapRoutingAndSearchTests`, `ShareExtensionTests`)
-  - `ubuntu-latest` `.github/workflows/ci-gates.yml` run `#50310981642` → **PASS** (`pytest tests/governance/` + `gate_local --strict --lane=AG-3`)
-- **R2 Cross-Review:** `brand-spec-reviewer` (**PASS**) & `brand-code-reviewer` (**GO**)
+- **Branch / Head:** `lane/mobile-ios` @ `3f79cdb` (fast-forwarded from `contracts-v1.0.0 @ f7acb7e` to `main @ 4764fdf`; `0` AG-0 files modified)
+- **Gate Result:** `python scripts/gate_local.py --strict --lane=AG-3` → **PASS (0 violation(s))** (all 35 `.swift` files `≤ 280L`, `StoreComplianceGate` 0 external-payment/raw-error strings)
+- **CI Evidence:**
+  - `M1-I1` (`20009d8`): `macos-15` `ios-build.yml` `#50310981646` → **PASS** (`xcodebuild test -scheme NaviApp` green) & `ci-gates.yml` `#50310981642` → **PASS**
+  - `M1-I2` (`3f79cdb`): `ci-gates.yml` `#50315414898` → **PASS**; `macos-15` `ios-build.yml` `#50315415076` → Rust job **PASS**, iOS Swift/XCTest job `155204096813` **`queued`** on GitHub macOS arm64 pool
+- **R2 Cross-Review:** `M1-I1` (`PASS`/`GO`) & `M1-I2` (`brand-spec-reviewer` **PASS**, `brand-code-reviewer` **GO**)
 - **Completed Units:**
-  - [x] `M1-I1` (`R2`, green `macos-15` CI `#50310981646` & `ci-gates` `#50310981642`):
-    - `mobile-ios/Package.swift` (iOS 17+, Swift 5.9) consuming verified `SwiftStub` mirror (`mobile-ios/Stubs/NaviCoreStub/`) & `navi-mock-api` (`NaviApiClient` + `NaviApiModels` with `X-Device-Token` & OpenAPI v1 optional defaults).
-    - `Features/Errors`: bundled 31/31 `contracts/errors/error_catalog.json` (100% parity-tested), exhaustive 17/17 `NaviError` mapping, `LocalizedNaviError: Error`, `ErrorBannerView` (Dynamic Type `200%`, 0 raw system strings).
-    - `Features/Onboarding`: `Zero-Blocker Offline Onboarding` (`OfflinePolicyDocument` 100% offline, separated `≥ 44×44 pt` checkbox/detail/CTA, Airplane Mode + Dynamic Type `200%` XCTest PASS).
-    - `Features/MapRouting`, `Features/Search`, `Features/ShareExtension`: `MapLibreViewportConfig` (`1.1×` lag disabled `≤ 0.25x` + `#if canImport(MapLibre)` `MLNMapView` bridge), `442` vs `5xx/429` offline fallback, Search `320 ms` debounce + cancellation + `24h` LRU cache + `đ→d` + `63↔34` provinces, Share Extension `NSItemProvider` + redirect hop resolver + root `ClipboardBannerView` with `changeCount` dedup.
-- **In Progress / Next Units:**
-  - [ ] `M1-I2` (`R2`): Background GNSS (`CLServiceSession`/`liveUpdates`/`CMAltimeter`), Dynamic Island + Vietnamese TTS, `WatchDashboard` + Live Preview (`clamp()`), `RideJournal` SQLite/GPX, Non-IAP 7-day Trial + Apple IAP `3.1.3(b)`.
+  - [x] `M1-I1` (`R2`, green `macos-15` `#50310981646`): SwiftPM `NaviApp`, verified `SwiftStub` mirror, `NaviApiClient`, 31/31 `error_catalog.json` + 17/17 `NaviError`, Zero-Blocker Offline Onboarding (`44×44 pt`, Airplane + Dynamic Type `200%`), `MapRouting` (`1.1×` lag disabled), `Search` (`320 ms` debounce + 24h LRU + `đ→d` + `63↔34`), `ShareExtension` + Clipboard parser.
+- **In Progress / Awaiting CI & Next Units:**
+  - [ ] `M1-I2` (`R2`, code/tests pushed `16a1a9a`/`3f79cdb`, R2 PASS/GO, awaiting `macos-15` job `155204096813` green run for `[x]`):
+    - `Features/Location`: `CLServiceSession` (`iOS 18+`) + `CLLocationUpdate.liveUpdates(.automotiveNavigation)` + `CLBackgroundActivitySession` + `CMAltimeter` (`kPa→hPa`) + `CMMotionManager` rolling variance `(m/s²)²`, `horizontalAccuracy < 0` filter, `ActivityKit` Live Activity & `VietnameseVoiceNavigator` (16/16 `uwp-nav-v1` `maneuver_id`, `.playback` ducking + `notifyOthersOnDeactivation`).
+    - `Features/WatchDashboard`: Live Watch Preview + `Tùy chỉnh Chữ & Màu` strictly `clamp()`ed per `tokens.json` (`clock 24..36`, `street 18..30`, `stroke 4..7`, `didSet`), 4 Styles, 4 AMOLED Power Modes (`Auto Eco`), Rotation `0/90/180/270°`, 4 Haptic Presets (incl. `.speedCamOnly`, cooldown `≥ 15s`).
+    - `Features/RideJournal`: Local `SQLite3` store (NULL/SQLITE_DONE/NaN-safe, 30/90-day prune, Parked Vehicle Pin) + GPX 1.1 `en_US_POSIX` exporter + `ShareLink`.
+    - `Features/Billing`: `NaviAuthApiClient` (`/v1/auth/{trial,refresh}`, `/v1/entitlements`), Non-IAP 7-day Trial (`SKError.paymentNotAllowed`-safe), StoreKit 2 Apple IAP + `3.1.3(b)` sync + silent refresh rotation + `ScreenTimeGuideSheet` (`0` external payment strings).
   - [ ] `M1-I3` (`R3`): Isolated `adapters/xiaomi-ios-blev2/` & `adapters/huawei-wearengine-ios/` + Wave 2 swap `SwiftStub` → `NaviCore.xcframework`.
 - **Contract Change Requests (`CR`):**
-  - *(Optional / Non-blocking)* Suggest `AG-0` add `sim-mock/navi-mock-core/SwiftStub/Package.swift` if direct `.package(path:)` is preferred over the parity-tested Wave 1 mirror in `mobile-ios/Stubs/NaviCoreStub/`.
+  - *(Optional / Non-blocking)* Suggest `AG-0` add `sim-mock/navi-mock-core/SwiftStub/Package.swift` for direct `.package(path:)` consumption.
 - **Out-of-Scope Debt Spotted:**
-  - `M1-I2`/Wave 2: Attach pinned `MapLibre` SPM XCFramework to compile `#if canImport(MapLibre)` `MLNMapView` polyline/puck path; align `MapRoutingViewModel` online routing through Rust Core `planRoute` when switching to `NaviCore.xcframework` (`M1-G1.3`); upgrade `SystemClipboardReader` to async `UIPasteboard.detectPatterns(for: [.probableWebURL])`.
+  - Wave 2 / Hardening: Attach pinned `MapLibre` SPM XCFramework; add `WidgetKit` `ActivityConfiguration` extension target in `.xcodeproj` wrapper; migrate `UserDefaultsAuthTokenStore` to iOS Keychain + real `deviceId`; add StoreKit `Transaction.updates` observer & backend JWS verification; auto-save `RideRecord`/`ParkedVehiclePin` on trip completion; align online `MapRoutingViewModel` with Rust Core `planRoute` (`M1-G1.3`).
