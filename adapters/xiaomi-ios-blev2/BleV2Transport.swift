@@ -24,8 +24,8 @@ public final class BleV2Transport {
     var _sentChunkCount = 0
     var _pendingChunkCount = 0
     var _writeReadyEpoch: UInt64 = 0
-    var _isTxWriteActive = false
-    var _deferredCapacityNotify = false
+    var _isTxWriteActive = false, _deferredCapacityNotify = false
+    var _deferredWriteError: Error?
     var _lastWriteError: Error?
     var _onDecryptedUwpFrame: ((Data) -> Void)?
     var _onHandshakeNotify005F: ((Data) -> Void)?

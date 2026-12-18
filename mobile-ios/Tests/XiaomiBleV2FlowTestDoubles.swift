@@ -15,7 +15,6 @@ final class PacedAsyncBleCentralClient: BleCentralClientProtocol {
     var backpressureEveryN = 0
     var yieldDuringWrite = false
     var fireReadySynchronouslyInConnect = false
-    var syncWriteError: Error?
 
     var onDidDiscoverPeripheral: ((UUID, String?, Int) -> Void)?
     var onDidBecomeReady: ((UUID) -> Void)?
@@ -28,6 +27,9 @@ final class PacedAsyncBleCentralClient: BleCentralClientProtocol {
     private var _connectedPeripheralId: UUID?
     private var _canWrite = true
     private var _stallAfterWrittenCount: Int?
+    private var _spuriousReadyOnQueueFull = false
+    private var _syncWriteError: Error?
+    private var _syncWriteErrorAfterWrittenCount: Int?
     private var _writtenChunks: [Data] = []
     private var _writeAttempts = 0
     private var _backpressureHits = 0
@@ -40,6 +42,18 @@ final class PacedAsyncBleCentralClient: BleCentralClientProtocol {
     var stallAfterWrittenCount: Int? {
         get { lock.lock(); defer { lock.unlock() }; return _stallAfterWrittenCount }
         set { lock.lock(); _stallAfterWrittenCount = newValue; lock.unlock() }
+    }
+    var spuriousReadyOnQueueFull: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _spuriousReadyOnQueueFull }
+        set { lock.lock(); _spuriousReadyOnQueueFull = newValue; lock.unlock() }
+    }
+    var syncWriteError: Error? {
+        get { lock.lock(); defer { lock.unlock() }; return _syncWriteError }
+        set { lock.lock(); _syncWriteError = newValue; lock.unlock() }
+    }
+    var syncWriteErrorAfterWrittenCount: Int? {
+        get { lock.lock(); defer { lock.unlock() }; return _syncWriteErrorAfterWrittenCount }
+        set { lock.lock(); _syncWriteErrorAfterWrittenCount = newValue; lock.unlock() }
     }
     var writtenChunks: [Data] { lock.lock(); defer { lock.unlock() }; return _writtenChunks }
     var backpressureHits: Int { lock.lock(); defer { lock.unlock() }; return _backpressureHits }
@@ -72,6 +86,14 @@ final class PacedAsyncBleCentralClient: BleCentralClientProtocol {
             lock.unlock()
             throw BleV2AdapterError.queueFull
         }
+        if let stallAt = _stallAfterWrittenCount, _writtenChunks.count >= stallAt {
+            _backpressureHits += 1
+            let fireSpurious = _spuriousReadyOnQueueFull
+            let readyCb = onReadyToWrite005E
+            lock.unlock()
+            if fireSpurious { readyCb?() }
+            throw BleV2AdapterError.queueFull
+        }
         if backpressureEveryN > 0 && (_writeAttempts % backpressureEveryN == 0) {
             _canWrite = false
             _backpressureHits += 1
@@ -89,12 +111,13 @@ final class PacedAsyncBleCentralClient: BleCentralClientProtocol {
             throw BleV2AdapterError.queueFull
         }
         _writtenChunks.append(chunk)
-        if let stallAt = _stallAfterWrittenCount, _writtenChunks.count >= stallAt {
+        if let stallAt = _stallAfterWrittenCount, _writtenChunks.count >= stallAt, !_spuriousReadyOnQueueFull {
             _canWrite = false
         }
         let doSync = syncAckWrites
         let doAsync = autoAckWrites && !syncAckWrites
-        let writeErr = syncWriteError
+        let shouldErr = _syncWriteErrorAfterWrittenCount.map { _writtenChunks.count >= $0 } ?? true
+        let writeErr = shouldErr ? _syncWriteError : nil
         let completeCb = onDidCompleteWrite005E
         let readyCb = onReadyToWrite005E
         lock.unlock()

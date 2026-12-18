@@ -17,6 +17,25 @@ final class XiaomiBleV2HardeningRegressionTests: XCTestCase {
         _ = try transport.sendStep3Capabilities(phoneName: "iPhone", nowMs: nowMs + 30)
     }
 
+    private func runBounded(
+        _ ble: BleV2Transport, _ central: PacedAsyncBleCentralClient, _ work: @escaping () throws -> Void
+    ) -> (error: Error?, elapsedMs: UInt64, completed: Bool) {
+        let done = XCTestExpectation(description: "bounded BLE TX exits without livelock or deadlock")
+        var caught: Error?; var elapsedMs: UInt64 = 0
+        DispatchQueue.global(qos: .userInitiated).async {
+            let startNs = DispatchTime.now().uptimeNanoseconds
+            do { try work() } catch { caught = error }
+            elapsedMs = (DispatchTime.now().uptimeNanoseconds - startNs) / 1_000_000
+            done.fulfill()
+        }
+        let ok = XCTWaiter.wait(for: [done], timeout: 2.0) == .completed
+        if !ok {
+            central.stallAfterWrittenCount = nil; central.spuriousReadyOnQueueFull = false
+            central.canWriteWithoutResponse = true; ble.yieldConnectionNow()
+        }
+        return (caught, elapsedMs, ok)
+    }
+
     func testReentrantOnWriteCapacityAvailableDuringSyncAckDoesNotDeadlock() throws {
         let central = PacedAsyncBleCentralClient()
         central.syncAckWrites = true
@@ -54,6 +73,7 @@ final class XiaomiBleV2HardeningRegressionTests: XCTestCase {
         ble.onWriteError = { receivedErr = $0 }
         ble.onWriteCapacityAvailable = { capacityCallbacks += 1 }
 
+        let sentBefore = ble.sentChunkCount
         central.syncWriteError = NSError(domain: "CBATTErrorDomain", code: 14, userInfo: [NSLocalizedDescriptionKey: "ATT write failed"])
         XCTAssertThrowsError(try ble.sendRawMassPayload(Data(repeating: 0x55, count: 64), nowMs: 3_000, waitTimeoutMs: 500)) { err in
             guard case .coreFailure(let msg)? = err as? BleV2AdapterError else {
@@ -64,6 +84,24 @@ final class XiaomiBleV2HardeningRegressionTests: XCTestCase {
         }
         XCTAssertNotNil(receivedErr)
         XCTAssertEqual(capacityCallbacks, 0, "Write error must not falsely signal capacity available")
+        XCTAssertEqual(ble.pendingChunkCount, 0)
+        XCTAssertEqual(ble.sentChunkCount, sentBefore + 1, "postErr must not double-count sentChunkCount")
+
+        // Multi-chunk: chunk 1 sync-ACKs (sets deferred capacity), chunk 2 errors; re-entrant onWriteError must not deadlock or emit false capacity.
+        let sentBeforeMulti = ble.sentChunkCount
+        central.syncWriteErrorAfterWrittenCount = central.writtenChunks.count + 2
+        var capBeforeReentrant = -1; var reentrantChunks: Int?
+        ble.onWriteError = { _ in
+            capBeforeReentrant = capacityCallbacks
+            central.syncWriteError = nil; central.syncWriteErrorAfterWrittenCount = nil
+            reentrantChunks = try? ble.sendEncryptedUwpFrame(Data([0xA1, 0x02, 0x05, 0x00, 0x01]), nowMs: 3_100)
+        }
+        let res = runBounded(ble, central) { _ = try ble.sendEncryptedUwpFrame(Data(repeating: 0x66, count: 400), nowMs: 3_050) }
+        XCTAssertTrue(res.completed, "Re-entrant onWriteError must not deadlock txWriteLock")
+        guard case .coreFailure? = res.error as? BleV2AdapterError else { return XCTFail("Expected coreFailure, got \(String(describing: res.error))") }
+        XCTAssertEqual(capBeforeReentrant, 0, "Chunk-1 deferred capacity must be suppressed when chunk 2 errors")
+        XCTAssertEqual(reentrantChunks, 1)
+        XCTAssertEqual(ble.sentChunkCount, sentBeforeMulti + 3)
         XCTAssertEqual(ble.pendingChunkCount, 0)
     }
 
@@ -190,49 +228,40 @@ final class XiaomiBleV2HardeningRegressionTests: XCTestCase {
         ble.acknowledgeChunksWritten(2, nowMs: 1_040)
         XCTAssertEqual(ble.pendingChunkCount, 0)
 
-        let chunksBefore = central.writtenChunks.count
-        let sentBefore = ble.sentChunkCount
-        // Allow chunk 1 of the 3-chunk frame to succeed, then keep BLE write queue permanently full on chunk 2+.
+        let chunksBefore = central.writtenChunks.count, sentBefore = ble.sentChunkCount
         central.stallAfterWrittenCount = chunksBefore + 1
-
-        let done = XCTestExpectation(description: "sustained mid-frame backpressure exits within bounded window")
-        var caughtError: Error?
-        var elapsedMs: UInt64 = 0
-        DispatchQueue.global(qos: .userInitiated).async {
-            let startNs = DispatchTime.now().uptimeNanoseconds
-            do {
-                _ = try ble.sendEncryptedUwpFrame(Data(repeating: 0x77, count: 550), nowMs: 2_000)
-            } catch {
-                caughtError = error
-            }
-            elapsedMs = (DispatchTime.now().uptimeNanoseconds - startNs) / 1_000_000
-            done.fulfill()
-        }
-
-        let waitResult = XCTWaiter.wait(for: [done], timeout: 2.0)
-        XCTAssertEqual(waitResult, .completed, "Sustained mid-frame backpressure must not livelock")
-        guard waitResult == .completed else {
-            central.stallAfterWrittenCount = nil
-            central.canWriteWithoutResponse = true
-            ble.yieldConnectionNow()
-            return
-        }
-
-        XCTAssertEqual(caughtError as? BleV2AdapterError, .queueFull)
-        XCTAssertGreaterThanOrEqual(elapsedMs, 200, "Must retry across bounded ~250ms mid-frame window")
-        XCTAssertLessThan(elapsedMs, 1_500, "Must exit bounded mid-frame window instead of livelocking")
-        XCTAssertEqual(central.writtenChunks.count - chunksBefore, 1, "Only chunk 1 should have been written")
-        XCTAssertGreaterThan(central.backpressureHits, 1, "Must retry chunk 2 within bounded window before failing")
+        let stall = runBounded(ble, central) { _ = try ble.sendEncryptedUwpFrame(Data(repeating: 0x77, count: 550), nowMs: 2_000) }
+        XCTAssertTrue(stall.completed, "Sustained mid-frame backpressure must not livelock")
+        guard stall.completed else { return }
+        XCTAssertEqual(stall.error as? BleV2AdapterError, .queueFull)
+        XCTAssertGreaterThanOrEqual(stall.elapsedMs, 200)
+        XCTAssertLessThan(stall.elapsedMs, 1_500)
+        XCTAssertEqual(central.writtenChunks.count - chunksBefore, 1)
+        XCTAssertGreaterThan(central.backpressureHits, 1)
         XCTAssertEqual(ble.sentChunkCount - sentBefore, 1)
         XCTAssertEqual(ble.pendingChunkCount, 1, "Must release 2 unwritten chunks while retaining 1 in-flight chunk")
 
         // Verify txWriteLock was released and transport recovers once central drains.
         ble.acknowledgeChunksWritten(1, nowMs: 2_300)
-        XCTAssertEqual(ble.pendingChunkCount, 0)
-        central.stallAfterWrittenCount = nil
-        central.canWriteWithoutResponse = true
-        central.syncAckWrites = true
+        central.stallAfterWrittenCount = nil; central.canWriteWithoutResponse = true; central.syncAckWrites = true
         XCTAssertEqual(try ble.sendEncryptedUwpFrame(Data([0xA1, 0x02, 0x04, 0x00, 0x07]), nowMs: 2_400), 1)
+        XCTAssertEqual(ble.pendingChunkCount, 0)
+
+        // Spurious ready storm (ready == true on every failed chunk 2) must exit bounded without CPU spin or false capacity callback.
+        var falseCap = 0; ble.onWriteCapacityAvailable = { falseCap += 1 }
+        let stormChunks = central.writtenChunks.count, stormSent = ble.sentChunkCount, stormHits0 = central.backpressureHits
+        central.stallAfterWrittenCount = stormChunks + 1; central.spuriousReadyOnQueueFull = true
+        let storm = runBounded(ble, central) { _ = try ble.sendEncryptedUwpFrame(Data(repeating: 0x88, count: 550), nowMs: 2_500) }
+        XCTAssertTrue(storm.completed, "Spurious ready storm past deadline must not spin infinitely")
+        guard storm.completed else { return }
+        let stormHits = central.backpressureHits - stormHits0
+        XCTAssertEqual(storm.error as? BleV2AdapterError, .queueFull)
+        XCTAssertGreaterThanOrEqual(storm.elapsedMs, 200)
+        XCTAssertLessThan(storm.elapsedMs, 1_500)
+        XCTAssertGreaterThan(stormHits, 1)
+        XCTAssertLessThan(stormHits, 150, "Spurious ready storm must be paced instead of busy-spinning")
+        XCTAssertEqual(falseCap, 0, "Chunk-1 sync ACK must not fire capacity callback after mid-frame queueFull")
+        XCTAssertEqual(ble.sentChunkCount - stormSent, 1)
         XCTAssertEqual(ble.pendingChunkCount, 0)
     }
 }

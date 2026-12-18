@@ -11,20 +11,24 @@ extension BleV2Transport {
 
     func withTxWriteLock<T>(_ body: () throws -> T) rethrows -> T {
         txWriteLock.lock()
-        withLock { _isTxWriteActive = true }
+        withLock { _isTxWriteActive = true; _deferredCapacityNotify = false; _deferredWriteError = nil }
+        var succeeded = false
         defer {
-            let deferred = withLock { finishTxWriteLocked() }
+            let (capCb, errCb, errVal) = withLock { finishTxWriteLocked(succeeded: succeeded) }
             txWriteLock.unlock()
-            deferred?()
+            if let errVal { errCb?(errVal) } else { capCb?() }
         }
-        return try body()
+        let result = try body()
+        succeeded = true
+        return result
     }
 
-    private func finishTxWriteLocked() -> (() -> Void)? {
+    private func finishTxWriteLocked(succeeded: Bool) -> ((() -> Void)?, ((Error) -> Void)?, Error?) {
         _isTxWriteActive = false
-        guard _deferredCapacityNotify else { return nil }
-        _deferredCapacityNotify = false
-        return _onWriteCapacityAvailable
+        let errVal = _deferredWriteError
+        let shouldCap = succeeded && errVal == nil && _deferredCapacityNotify
+        _deferredWriteError = nil; _deferredCapacityNotify = false
+        return (shouldCap ? _onWriteCapacityAvailable : nil, errVal != nil ? _onWriteError : nil, errVal)
     }
 
     private func validateTxStateLocked(requireAuthenticated: Bool) -> BleV2AdapterError? {
@@ -104,6 +108,7 @@ extension BleV2Transport {
             _writeReadyEpoch &+= 1
             if let error {
                 _lastWriteError = error
+                if _isTxWriteActive { _deferredWriteError = error; _deferredCapacityNotify = false; return (nil, nil) }
                 return (nil, _onWriteError)
             }
             if _isTxWriteActive { _deferredCapacityNotify = true; return (nil, nil) }
@@ -142,6 +147,7 @@ extension BleV2Transport {
         var effectiveDeadline = deadlineMonoMs
         do {
             for chunk in chunks {
+                var allowImmediateReady = true
                 while true {
                     let (epochBefore, priorErr): (UInt64, Error?) = withLock {
                         let err = _lastWriteError
@@ -158,10 +164,9 @@ extension BleV2Transport {
                             effectiveDeadline = Self.saturatingAdd(Self.monotonicNowMs(), Self.midFrameRetryWindowMs)
                         }
                         guard effectiveDeadline > 0 else { throw BleV2AdapterError.queueFull }
-                        try waitForCentralRetry(
-                            sinceEpoch: epochBefore,
-                            deadlineMonoMs: effectiveDeadline,
-                            requireAuthenticated: requireAuthenticated
+                        allowImmediateReady = try waitForCentralRetry(
+                            sinceEpoch: epochBefore, deadlineMonoMs: effectiveDeadline,
+                            requireAuthenticated: requireAuthenticated, allowImmediateReady: allowImmediateReady
                         )
                     }
                 }
@@ -245,7 +250,9 @@ extension BleV2Transport {
         }
     }
 
-    private func waitForCentralRetry(sinceEpoch: UInt64, deadlineMonoMs: UInt64, requireAuthenticated: Bool) throws {
+    private func waitForCentralRetry(
+        sinceEpoch: UInt64, deadlineMonoMs: UInt64, requireAuthenticated: Bool, allowImmediateReady: Bool
+    ) throws -> Bool {
         capacityCondition.lock(); defer { capacityCondition.unlock() }
         let centralReady = central.canWriteWithoutResponse
         let check = withLock { () -> Result<Bool, BleV2AdapterError> in
@@ -257,12 +264,15 @@ extension BleV2Transport {
         case .success(let ready):
             let now = Self.monotonicNowMs()
             guard now < deadlineMonoMs else { throw BleV2AdapterError.queueFull }
-            if ready { return }
-            let sliceMs = min(deadlineMonoMs - now, 25)
-            _ = capacityCondition.wait(until: Date(timeIntervalSinceNow: Double(sliceMs) / 1_000.0))
-            if let postErr = withLock({ validateTxStateLocked(requireAuthenticated: requireAuthenticated) }) {
-                throw postErr
-            }
+            if ready && allowImmediateReady { return false }
+            let target = min(deadlineMonoMs, Self.saturatingAdd(now, ready ? 5 : 25))
+            var cur = now
+            repeat {
+                _ = capacityCondition.wait(until: Date(timeIntervalSinceNow: Double(target - cur) / 1_000.0))
+                if let postErr = withLock({ validateTxStateLocked(requireAuthenticated: requireAuthenticated) }) { throw postErr }
+                cur = Self.monotonicNowMs()
+            } while ready && cur < target
+            return !ready
         }
     }
 
