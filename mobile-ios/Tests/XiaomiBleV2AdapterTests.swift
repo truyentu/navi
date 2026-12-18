@@ -10,7 +10,11 @@ final class MockBleCentralClient: BleCentralClientProtocol {
     var restorationIdentifier = BleV2Constants.restorationIdentifier
     var connectedPeripheralId: UUID?
     var maxWriteValueLength = 244
+    var onDidDiscoverPeripheral: ((UUID, String?, Int) -> Void)?
+    var onDidBecomeReady: ((UUID) -> Void)?
     var onDidReceiveNotify005F: ((Data) -> Void)?
+    var onDidCompleteWrite005E: ((Int, Error?) -> Void)?
+    var onReadyToWrite005E: (() -> Void)?
     var onDidRestorePeripherals: (([UUID]) -> Void)?
     var onDidDisconnect: ((UUID, Error?) -> Void)?
     var connectError: Error?

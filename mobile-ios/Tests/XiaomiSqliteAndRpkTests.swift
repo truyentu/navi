@@ -3,7 +3,7 @@ import SQLite3
 import XCTest
 @testable import NaviApp
 import NaviCoreStub
-import XiaomiIosBleV2
+@testable import XiaomiIosBleV2
 
 private final class MockRpkMassTransport: RpkMassTransportProtocol {
     var prepareAck = true

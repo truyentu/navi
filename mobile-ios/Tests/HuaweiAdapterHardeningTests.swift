@@ -10,6 +10,7 @@ import HuaweiWearEngineIos
 private final class ConcurrentMockWearEngineSdk: WearEngineSdkClientProtocol {
     private let lock = NSLock()
     private let callbackQueue = DispatchQueue(label: "test.huawei.sdk.cb", attributes: .concurrent)
+    private let callbackGroup = DispatchGroup()
     var onReceivePeerMessage: ((Data) -> Void)?
     var nextPingCode = WearEngineSdkErrorCode.success.rawValue
     var nextSendCode = WearEngineSdkErrorCode.messageSendSuccess.rawValue
@@ -44,14 +45,20 @@ private final class ConcurrentMockWearEngineSdk: WearEngineSdkClientProtocol {
                 }
             }
         } else if isAsync {
+            callbackGroup.enter()
             callbackQueue.asyncAfter(deadline: .now() + .microseconds(150)) { [weak self] in
                 self?.lock.withLock { self?._activeCalls = max(0, (self?._activeCalls ?? 1) - 1) }
                 completion(code)
+                self?.callbackGroup.leave()
             }
         } else {
             lock.withLock { _activeCalls = max(0, _activeCalls - 1) }
             completion(code)
         }
+    }
+
+    func waitForAllCallbacks(timeout: TimeInterval = 5.0) -> Bool {
+        callbackGroup.wait(timeout: .now() + timeout) == .success
     }
 
     func completeNextSend(code: Int) {
@@ -77,24 +84,28 @@ private final class MockHuaweiUwpTxSource: HuaweiUwpTxSourceProtocol {
 }
 
 final class HuaweiAdapterHardeningTests: XCTestCase {
-    func testDrainedPendingSlotUsesEnqueuedTimestampNotStaleFrame1Timestamp() throws {
+    func testDrainedPendingSlotUsesMonotonicDrainTimeNotOldEnqueuedTimestamp() throws {
+        var fakeNowMs: UInt64 = 1_000
         let sdk = ConcurrentMockWearEngineSdk()
         sdk.holdSendCompletions = true
-        let bridge = WearEngineBridge(sdkClient: sdk, forceUnlockMs: 2_000)
+        let bridge = WearEngineBridge(sdkClient: sdk, forceUnlockMs: 2_000, nowMsProvider: { fakeNowMs })
 
         let f1 = try encodeUwpFrame(frame: UwpFrame(msgType: 0x02, seq: 1, flags: 1, payload: Data([1, 2, 3])))
         let f2 = try encodeUwpFrame(frame: UwpFrame(msgType: 0x02, seq: 2, flags: 1, payload: Data([4, 5, 6])))
 
         _ = try bridge.sendUwpFrame(f1, nowMs: 1_000)
-        _ = try bridge.sendUwpFrame(f2, nowMs: 2_800)
+        // Frame 2 is queued early (1_050 ms), while Frame 1 takes 1_900 ms to finish at 2_900 ms
+        fakeNowMs = 1_050
+        _ = try bridge.sendUwpFrame(f2, nowMs: fakeNowMs)
 
-        // Frame 1 completes at 2_900 ms and drains Frame 2 -> Frame 2 start must be >= 2_800 ms, NOT 1_000 ms
+        fakeNowMs = 2_900
         sdk.completeNextSend(code: WearEngineSdkErrorCode.messageSendSuccess.rawValue)
         XCTAssertTrue(bridge.isTransferring)
-        XCTAssertNil(bridge.evaluateWatchdog(nowMs: 3_050), "Drained Frame 2 must not falsely trip watchdog using Frame 1 timestamp")
-        XCTAssertNil(bridge.evaluateWatchdog(nowMs: 4_799))
+        // At 3_050 ms: 2_000 ms after enqueuedAtMs (1_050) but only 150 ms after drain (2_900) -> NO false positive
+        XCTAssertNil(bridge.evaluateWatchdog(nowMs: 3_050), "Drained Frame 2 must not falsely trip watchdog using old enqueuedAtMs")
+        XCTAssertNil(bridge.evaluateWatchdog(nowMs: 4_899))
 
-        let stuck = bridge.evaluateWatchdog(nowMs: 4_800)
+        let stuck = bridge.evaluateWatchdog(nowMs: 4_900)
         XCTAssertEqual(stuck, .updatingStuck(stalledMs: 2_000))
     }
 
@@ -113,40 +124,49 @@ final class HuaweiAdapterHardeningTests: XCTestCase {
         XCTAssertFalse(bridge.isTransferring, "Failed ping must unlock active in-flight transfer cleanly")
         XCTAssertEqual(bridge.currentInFlightCount, 0)
 
-        // Late completion from old fenced transfer MUST NOT flip awaitingAppSwitchRecovery back to ready
         sdk.completeNextSend(code: WearEngineSdkErrorCode.messageSendSuccess.rawValue)
         XCTAssertEqual(bridge.state, .awaitingAppSwitchRecovery)
     }
 
     func testConcurrentMultiThreadedSendAndWatchdogStressMaintainsStrictOneInFlight() throws {
-        let sdk = ConcurrentMockWearEngineSdk()
-        sdk.asyncMode = true
-        let bridge = WearEngineBridge(sdkClient: sdk, forceUnlockMs: 2_000)
         let frame = try encodeUwpFrame(frame: UwpFrame(msgType: 0x02, seq: 1, flags: 1, payload: Data([9, 8, 7])))
 
-        DispatchQueue.concurrentPerform(iterations: 160) { i in
-            let ts = UInt64(10_000 + i * 5)
-            if i % 5 == 0 {
-                _ = bridge.evaluateWatchdog(nowMs: ts)
-            } else {
-                _ = try? bridge.sendUwpFrame(frame, isCriticalP0: (i % 11 == 0), nowMs: ts)
-            }
-            _ = bridge.state
-            _ = bridge.isTransferring
+        // Phase A: Pure multi-threaded send contention -> strict 1-in-flight at both bridge & SDK boundary
+        let sdkA = ConcurrentMockWearEngineSdk()
+        sdkA.asyncMode = true
+        let bridgeA = WearEngineBridge(sdkClient: sdkA, forceUnlockMs: 2_000)
+        DispatchQueue.concurrentPerform(iterations: 120) { i in
+            _ = try? bridgeA.sendUwpFrame(frame, isCriticalP0: (i % 11 == 0), nowMs: UInt64(10_000 + i * 5))
+            _ = bridgeA.state
         }
+        XCTAssertTrue(sdkA.waitForAllCallbacks(timeout: 5.0))
+        XCTAssertEqual(bridgeA.maxObservedInFlight, 1)
+        XCTAssertEqual(sdkA.maxConcurrentCalls, 1)
+        XCTAssertFalse(bridgeA.isTransferring)
+        XCTAssertEqual(bridgeA.currentInFlightCount, 0)
 
-        // Wait briefly for in-flight async mock completions to drain
-        let exp = expectation(description: "async sends settle")
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(80)) { exp.fulfill() }
-        wait(for: [exp], timeout: 2.0)
-
-        XCTAssertLessThanOrEqual(bridge.maxObservedInFlight, 1)
-        XCTAssertLessThanOrEqual(sdk.maxConcurrentCalls, 1)
-        XCTAssertGreaterThan(sdk.sentPayloads.count, 0)
+        // Phase B: Real watchdog force-unlocks (ts span 6_000 ms >> forceUnlockMs 200 ms) + ping + sends
+        let sdkB = ConcurrentMockWearEngineSdk()
+        sdkB.asyncMode = true
+        let bridgeB = WearEngineBridge(sdkClient: sdkB, forceUnlockMs: 200)
+        DispatchQueue.concurrentPerform(iterations: 120) { i in
+            let ts = UInt64(10_000 + i * 50)
+            if i % 4 == 0 {
+                _ = bridgeB.evaluateWatchdog(nowMs: ts)
+            } else if i % 15 == 0 {
+                bridgeB.ping(nowMs: ts)
+            } else {
+                _ = try? bridgeB.sendUwpFrame(frame, isCriticalP0: (i % 9 == 0), nowMs: ts)
+            }
+        }
+        XCTAssertTrue(sdkB.waitForAllCallbacks(timeout: 5.0))
+        XCTAssertGreaterThan(bridgeB.stuckRecoveryCount, 0, "Watchdog stress must genuinely trip force-unlock recovery")
+        XCTAssertLessThanOrEqual(bridgeB.maxObservedInFlight, 1)
+        XCTAssertFalse(bridgeB.isTransferring)
+        XCTAssertEqual(bridgeB.currentInFlightCount, 0)
     }
 
     func testBgHealthMonitorDetectsPeerStallOn6GBAnd8GBNotificationAndLiveHeadroom() throws {
-        // 6 GB iPhone in background with healthy RAM but stalled Huawei Health heartbeat -> warning + HUAWEI_WE_ERROR
         let monitor6 = BgHealthMonitor(physicalMemoryBytes: 6_000_000_000)
         monitor6.recordPeerHeartbeat(nowMs: 1_000)
         let stalled6 = monitor6.evaluate(
@@ -157,7 +177,6 @@ final class HuaweiAdapterHardeningTests: XCTestCase {
         XCTAssertEqual(stalled6.suggestedCatalogCode, .huaweiWeError)
         XCTAssertNotNil(stalled6.advisoryTitleVi)
 
-        // 8 GB iPhone in background with stalled Huawei Health heartbeat -> warning + HUAWEI_WE_ERROR + throttle <= 1 Hz
         let monitor8 = BgHealthMonitor(physicalMemoryBytes: 8_589_934_592)
         monitor8.recordPeerHeartbeat(nowMs: 1_000)
         let stalled8 = monitor8.evaluate(
@@ -169,7 +188,6 @@ final class HuaweiAdapterHardeningTests: XCTestCase {
         XCTAssertLessThanOrEqual(stalled8.recommendedP2pHz, 1.0)
         XCTAssertNotNil(stalled8.advisoryTitleVi)
 
-        // System memory warning notification updates count & triggers onAssessmentChanged
         #if canImport(UIKit)
         let customNC = NotificationCenter()
         let notified = expectation(description: "memory warning triggers assessment update")
@@ -188,7 +206,6 @@ final class HuaweiAdapterHardeningTests: XCTestCase {
         XCTAssertEqual(notifMonitor.latestAssessment.severity, .critical)
         #endif
 
-        // Ensure os_proc_available_memory path runs safely on iOS Simulator without crashing
         _ = BgHealthMonitor.liveAvailableHeadroomBytes()
     }
 
@@ -203,15 +220,13 @@ final class HuaweiAdapterHardeningTests: XCTestCase {
         let p2 = TxPacket(priority: .p2PreemptibleMap, seq: 2, wireBytes: Data([0xA1, 0x03, 2, 0, 0]))
         let p1Next = TxPacket(priority: .p1LatestTelemetry, seq: 3, wireBytes: Data([0xA1, 0x02, 3, 0, 0]))
 
-        // First P1 dispatches at t=1_000; during 1 Hz cooldown (1_200/1_400), P2 must NOT overwrite deferred P1
         source.queue = [p1, p1Next, p2]
         XCTAssertNotNil(try sessionBridge.pumpNextFrame(nowMs: 1_000))
-        XCTAssertNil(try sessionBridge.pumpNextFrame(nowMs: 1_200)) // queues p1Next
-        XCTAssertNil(try sessionBridge.pumpNextFrame(nowMs: 1_400)) // p2 must not replace p1Next
-        XCTAssertNotNil(try sessionBridge.pumpNextFrame(nowMs: 2_100)) // drains p1Next
+        XCTAssertNil(try sessionBridge.pumpNextFrame(nowMs: 1_200))
+        XCTAssertNil(try sessionBridge.pumpNextFrame(nowMs: 1_400))
+        XCTAssertNotNil(try sessionBridge.pumpNextFrame(nowMs: 2_100))
         XCTAssertEqual(sdk.sentPayloads.last, Data(p1Next.wireBytes.base64EncodedString().utf8))
 
-        // Under critical memory pressure (shouldPauseMapBitmapCache == true), P2 map frames MUST be dropped
         monitor.recordMemoryWarning(nowMs: 3_000)
         let crit = monitor.evaluate(
             availableHeadroomBytes: 80 * 1024 * 1024, isInBackground: true, isLowPowerMode: true,

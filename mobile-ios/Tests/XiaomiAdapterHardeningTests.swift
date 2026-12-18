@@ -3,14 +3,18 @@ import SQLite3
 import XCTest
 @testable import NaviApp
 import NaviCoreStub
-import XiaomiIosBleV2
+@testable import XiaomiIosBleV2
 
 private final class ReentrantBleCentralClient: BleCentralClientProtocol {
     private let lock = NSLock()
     var isBluetoothPoweredOn = true
     var restorationIdentifier = BleV2Constants.restorationIdentifier
     var maxWriteValueLength = 244
+    var onDidDiscoverPeripheral: ((UUID, String?, Int) -> Void)?
+    var onDidBecomeReady: ((UUID) -> Void)?
     var onDidReceiveNotify005F: ((Data) -> Void)?
+    var onDidCompleteWrite005E: ((Int, Error?) -> Void)?
+    var onReadyToWrite005E: (() -> Void)?
     var onDidRestorePeripherals: (([UUID]) -> Void)?
     var onDidDisconnect: ((UUID, Error?) -> Void)?
     var connectError: Error?
