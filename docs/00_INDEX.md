@@ -38,7 +38,8 @@
 
 ## 4. Lộ trình, Lane Briefs & Kế hoạch Thực thi (`Rolling-Wave`)
 - **Bản đồ tổng thể:** [MASTER_ROADMAP.md](roadmap/MASTER_ROADMAP.md) (`M0 → M4`, điều kiện chuyển mốc)
-- **Kế hoạch chi tiết mốc hiện hành (`M0 / Wave 0`):** [PLAN.md](roadmap/M0_wave0/PLAN.md) • [TASKS.md](roadmap/M0_wave0/TASKS.md) • [ACCEPTANCE.md](roadmap/M0_wave0/ACCEPTANCE.md)
-- **Lane Briefs cho 5 Worker Song song (mở khóa sau `M0`):**
+- **Mốc `M0 / Wave 0` (Đang chốt `U5.4`):** [PLAN.md](roadmap/M0_wave0/PLAN.md) • [TASKS.md](roadmap/M0_wave0/TASKS.md) • [ACCEPTANCE.md](roadmap/M0_wave0/ACCEPTANCE.md) • [Checkpoint M0](plans/m0-wave0-checkpoint.md) • [PoC-D1 Report](plans/m0-u2-poc-d1-report.md)
+- **Kế hoạch Chi tiết `M1 / Wave 1–2` (3 Anchor `v1.0`):** [PLAN.md](roadmap/M1_v1_anchors/PLAN.md) • [TASKS.md](roadmap/M1_v1_anchors/TASKS.md) • [ACCEPTANCE.md](roadmap/M1_v1_anchors/ACCEPTANCE.md)
+- **Lane Briefs cho 5 Worker Song song (`ACTIVE — WAVE 1`):**
   - [LANE_BACKEND.md](lanes/LANE_BACKEND.md) (`AG-1`) • [LANE_CORE.md](lanes/LANE_CORE.md) (`AG-2`) • [LANE_IOS.md](lanes/LANE_IOS.md) (`AG-3`) • [LANE_ANDROID.md](lanes/LANE_ANDROID.md) (`AG-4`) • [LANE_WATCHES.md](lanes/LANE_WATCHES.md) (`AG-5`)
 - **Lưu trữ lịch sử:** [SP_LOG.md](history/SP_LOG.md) • [DEBT_CLOSED.md](history/DEBT_CLOSED.md)
