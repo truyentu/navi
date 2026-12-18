@@ -108,18 +108,31 @@ public final class RpkOfflineInstaller {
         .bandPro: "dc0120742c431c3b49494023f9189102ad35db497d6335e0f3ce563f9d9d17e9"
     ]
 
+    private static let zipArchiveMagic = Data([0x50, 0x4B, 0x03, 0x04])
+    private static let maxMassSequence = 0xFFFF
+    private static let hexDigestChars = CharacterSet(charactersIn: "0123456789abcdefABCDEF")
+    private static let packageIdChars = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+
     private let bundle: Bundle
 
     public init(bundle: Bundle? = nil) {
         self.bundle = bundle ?? .module
     }
 
-    // Apple App Store 2.5.2 compliance: strictly forbid remote executable/package downloads
+    // Apple App Store 2.5.2 compliance: strictly forbid remote downloads, remote file hosts & path traversal
     public func validateOfflineOnlyURL(_ url: URL) throws {
         guard url.isFileURL, url.scheme?.lowercased() == "file" else {
             throw RpkOfflineInstallError.remoteDownloadForbidden
         }
-        guard !url.pathComponents.contains(".."), !url.absoluteString.contains("..") else {
+        if let host = url.host, !host.isEmpty, host.lowercased() != "localhost" {
+            throw RpkOfflineInstallError.remoteDownloadForbidden
+        }
+        let decodedPath = url.path.removingPercentEncoding ?? url.path
+        let decodedComponents = decodedPath.split(separator: "/").map(String.init)
+        guard !url.pathComponents.contains(".."),
+              !decodedComponents.contains(".."),
+              !url.absoluteString.contains(".."),
+              !url.absoluteString.lowercased().contains("%2e%2e") else {
             throw RpkOfflineInstallError.remoteDownloadForbidden
         }
     }
@@ -198,18 +211,30 @@ public final class RpkOfflineInstaller {
         nowMs: UInt64
     ) throws -> RpkUninstallReceipt {
         let trimmed = packageId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw RpkOfflineInstallError.invalidPackageId }
+        guard !trimmed.isEmpty,
+              !trimmed.contains(".."),
+              trimmed.unicodeScalars.allSatisfy({ Self.packageIdChars.contains($0) }) else {
+            throw RpkOfflineInstallError.invalidPackageId
+        }
         let ok = try transport.sendMassUninstall(packageId: trimmed, nowMs: nowMs)
         guard ok else { throw RpkOfflineInstallError.uninstallFailed }
         return RpkUninstallReceipt(packageId: trimmed, verified: true)
     }
 
     private func loadAndVerifyLocalFile(at url: URL, expectedSha256: String) throws -> (Data, String) {
+        guard expectedSha256.count == 64,
+              expectedSha256.unicodeScalars.allSatisfy({ Self.hexDigestChars.contains($0) }) else {
+            throw RpkOfflineInstallError.checksumMismatch
+        }
         guard let data = try? Data(contentsOf: url), !data.isEmpty else {
             throw RpkOfflineInstallError.embeddedAssetMissing
         }
         let digest = Self.sha256Hex(of: data)
         guard digest == expectedSha256.lowercased() else {
+            throw RpkOfflineInstallError.checksumMismatch
+        }
+        guard data.count >= Self.zipArchiveMagic.count,
+              data.prefix(Self.zipArchiveMagic.count) == Self.zipArchiveMagic else {
             throw RpkOfflineInstallError.checksumMismatch
         }
         return (data, digest)
@@ -223,6 +248,10 @@ public final class RpkOfflineInstaller {
         nowMs: UInt64,
         onProgress: ((Double) -> Void)?
     ) throws -> RpkInstallReceipt {
+        let totalChunks = (data.count + Self.massChunkBytes - 1) / Self.massChunkBytes
+        guard totalChunks <= Self.maxMassSequence else {
+            throw RpkOfflineInstallError.checksumMismatch
+        }
         let ready = try transport.sendMassPrepare(
             targetId: target.packageId,
             byteCount: data.count,
@@ -235,19 +264,26 @@ public final class RpkOfflineInstaller {
         var seq = 0
         while offset < data.count {
             let end = min(data.count, offset + Self.massChunkBytes)
-            try transport.sendMassChunk(data.subdata(in: offset..<end), sequence: seq, nowMs: nowMs + UInt64(seq * 20))
+            let chunkTs = Self.saturatingAdd(nowMs, UInt64(seq) &* 20)
+            try transport.sendMassChunk(data.subdata(in: offset..<end), sequence: seq, nowMs: chunkTs)
             offset = end
             seq += 1
             onProgress?(Double(offset) / Double(data.count))
         }
 
+        let commitTs = Self.saturatingAdd(nowMs, (UInt64(seq) &* 20) &+ 50)
         let committed = try transport.sendMassCommit(
             targetId: target.packageId,
             sha256Hex: sha256Hex,
-            nowMs: nowMs + UInt64(seq * 20 + 50)
+            nowMs: commitTs
         )
         guard committed else { throw RpkOfflineInstallError.prepareTimeout }
         return RpkInstallReceipt(target: target, bytesTransferred: data.count, chunksSent: seq, sha256Hex: sha256Hex)
+    }
+
+    private static func saturatingAdd(_ a: UInt64, _ b: UInt64) -> UInt64 {
+        let (sum, overflow) = a.addingReportingOverflow(b)
+        return overflow ? UInt64.max : sum
     }
 
     public static func sha256Hex(of data: Data) -> String {

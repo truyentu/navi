@@ -38,7 +38,10 @@ public final class MiFitnessSqlitePicker {
     private static let walFileName = "manifest.sqlite-wal"
     private static let shmFileName = "manifest.sqlite-shm"
     private static let sqliteMagic = Data("SQLite format 3\0".utf8)
+    private static let streamChunkBytes = 64 * 1024
     private static let hexKeyRegex = try! NSRegularExpression(pattern: "(?<![0-9A-Fa-f])[0-9A-Fa-f]{32}(?![0-9A-Fa-f])")
+    private static let authColHints = ["auth", "key", "token", "secret", "ble", "bind", "encrypt"]
+    private static let structuredColHints = ["detail", "extra", "json", "data", "value", "config", "info"]
 
     private let fileManager: FileManager
 
@@ -62,60 +65,44 @@ public final class MiFitnessSqlitePicker {
         requireSecurityScope: Bool = false
     ) throws -> SynchronizedSqliteBundle {
         let accessed = sourceDirectory.startAccessingSecurityScopedResource()
-        if requireSecurityScope && !accessed {
-            throw MiFitnessSqliteError.securityScopeDenied
-        }
-        defer {
-            if accessed { sourceDirectory.stopAccessingSecurityScopedResource() }
-        }
-
-        let srcManifest = sourceDirectory.appendingPathComponent(Self.manifestFileName)
-        let srcWal = sourceDirectory.appendingPathComponent(Self.walFileName)
-        let srcShm = sourceDirectory.appendingPathComponent(Self.shmFileName)
-
-        guard fileManager.fileExists(atPath: srcManifest.path) else {
-            throw MiFitnessSqliteError.missingManifestSqlite
-        }
-        guard fileManager.fileExists(atPath: srcWal.path) else {
-            throw MiFitnessSqliteError.missingWalCompanion
-        }
-        guard fileManager.fileExists(atPath: srcShm.path) else {
-            throw MiFitnessSqliteError.missingShmCompanion
-        }
+        if requireSecurityScope && !accessed { throw MiFitnessSqliteError.securityScopeDenied }
+        defer { if accessed { sourceDirectory.stopAccessingSecurityScopedResource() } }
 
         let destDir = sandboxRoot.appendingPathComponent("mi_sync_\(UUID().uuidString)", isDirectory: true)
-        do {
-            try fileManager.createDirectory(at: destDir, withIntermediateDirectories: true)
-        } catch {
-            throw MiFitnessSqliteError.copyFailed
-        }
-
-        var coordinatorError: NSError?
-        var innerError: Error?
-        var copiedBytes: Int64 = 0
         let dstManifest = destDir.appendingPathComponent(Self.manifestFileName)
         let dstWal = destDir.appendingPathComponent(Self.walFileName)
         let dstShm = destDir.appendingPathComponent(Self.shmFileName)
 
+        var coordinatorError: NSError?
+        var innerError: MiFitnessSqliteError?
+        var copiedBytes: Int64 = 0
+
         let coordinator = NSFileCoordinator(filePresenter: nil)
         coordinator.coordinate(readingItemAt: sourceDirectory, options: [], error: &coordinatorError) { coordinatedDir in
+            let srcManifest = coordinatedDir.appendingPathComponent(Self.manifestFileName)
+            let srcWal = coordinatedDir.appendingPathComponent(Self.walFileName)
+            let srcShm = coordinatedDir.appendingPathComponent(Self.shmFileName)
+
+            guard self.isRegularReadableFile(at: srcManifest) else { innerError = .missingManifestSqlite; return }
+            guard self.isRegularReadableFile(at: srcWal) else { innerError = .missingWalCompanion; return }
+            guard self.isRegularReadableFile(at: srcShm) else { innerError = .missingShmCompanion; return }
+
             do {
-                let pairs: [(URL, URL)] = [
-                    (coordinatedDir.appendingPathComponent(Self.manifestFileName), dstManifest),
-                    (coordinatedDir.appendingPathComponent(Self.walFileName), dstWal),
-                    (coordinatedDir.appendingPathComponent(Self.shmFileName), dstShm)
-                ]
+                try self.fileManager.createDirectory(at: destDir, withIntermediateDirectories: true)
+                let pairs: [(URL, URL)] = [(srcManifest, dstManifest), (srcWal, dstWal), (srcShm, dstShm)]
                 for (src, dst) in pairs {
-                    let data = try Data(contentsOf: src)
-                    try data.write(to: dst, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                    copiedBytes += Int64(data.count)
+                    copiedBytes += try self.streamCopyProtectedFile(from: src, to: dst)
                 }
             } catch {
-                innerError = error
+                innerError = .copyFailed
             }
         }
 
-        if coordinatorError != nil || innerError != nil {
+        if let typedErr = innerError {
+            try? fileManager.removeItem(at: destDir)
+            throw typedErr
+        }
+        if coordinatorError != nil {
             try? fileManager.removeItem(at: destDir)
             throw MiFitnessSqliteError.copyFailed
         }
@@ -131,52 +118,78 @@ public final class MiFitnessSqlitePicker {
         }
 
         return SynchronizedSqliteBundle(
-            sandboxDirectory: destDir,
-            manifestURL: dstManifest,
-            walURL: dstWal,
-            shmURL: dstShm,
-            totalCopiedBytes: copiedBytes
+            sandboxDirectory: destDir, manifestURL: dstManifest,
+            walURL: dstWal, shmURL: dstShm, totalCopiedBytes: copiedBytes
         )
     }
 
     public func extractCandidateAuthKeys(from bundle: SynchronizedSqliteBundle) throws -> [Data] {
+        guard isRegularReadableFile(at: bundle.manifestURL) else { throw MiFitnessSqliteError.missingManifestSqlite }
+        guard isRegularReadableFile(at: bundle.walURL) else { throw MiFitnessSqliteError.missingWalCompanion }
+        guard isRegularReadableFile(at: bundle.shmURL) else { throw MiFitnessSqliteError.missingShmCompanion }
+
         var db: OpaquePointer?
         // Open private sandbox copy read-write so SQLite replays WAL + SHM cleanly
-        let flags = SQLITE_OPEN_READWRITE
-        guard sqlite3_open_v2(bundle.manifestURL.path, &db, flags, nil) == SQLITE_OK, let db else {
+        guard sqlite3_open_v2(bundle.manifestURL.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
             if let db { sqlite3_close(db) }
             throw MiFitnessSqliteError.sqliteOpenFailed
         }
         defer { sqlite3_close(db) }
 
-        let tables = fetchUserTableNames(db: db)
-        var candidates: [Data] = []
+        let tables = try fetchUserTableNames(db: db)
+        var priorityCandidates: [Data] = []
+        var fallbackCandidates: [Data] = []
         var seen = Set<Data>()
-        var sawMasked = false
+        var sawMaskedInAuthContext = false
 
         for table in tables {
             let escaped = table.replacingOccurrences(of: "\"", with: "\"\"")
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, "SELECT * FROM \"\(escaped)\";", -1, &stmt, nil) == SQLITE_OK, let stmt else {
-                continue
+                throw MiFitnessSqliteError.sqliteOpenFailed
             }
             defer { sqlite3_finalize(stmt) }
             let colCount = sqlite3_column_count(stmt)
-            while sqlite3_step(stmt) == SQLITE_ROW {
+            let colKinds = (0..<colCount).map { idx -> (isAuth: Bool, isStructured: Bool) in
+                let colName = sqlite3_column_name(stmt, idx).map { String(cString: $0).lowercased() } ?? ""
+                return (
+                    Self.authColHints.contains { colName.contains($0) },
+                    Self.structuredColHints.contains { colName.contains($0) }
+                )
+            }
+
+            var rc = sqlite3_step(stmt)
+            while rc == SQLITE_ROW {
                 for idx in 0..<colCount {
-                    guard sqlite3_column_type(stmt, idx) == SQLITE_TEXT,
-                          let cText = sqlite3_column_text(stmt, idx) else { continue }
+                    let kind = colKinds[Int(idx)]
+                    let colType = sqlite3_column_type(stmt, idx)
+                    if colType == SQLITE_BLOB, kind.isAuth, sqlite3_column_bytes(stmt, idx) == 16,
+                       let blobPtr = sqlite3_column_blob(stmt, idx) {
+                        let keyData = Data(bytes: blobPtr, count: 16)
+                        if seen.insert(keyData).inserted { priorityCandidates.append(keyData) }
+                        continue
+                    }
+                    guard colType == SQLITE_TEXT, let cText = sqlite3_column_text(stmt, idx) else { continue }
                     let value = String(cString: cText)
-                    if isMaskedAuthValue(value) { sawMasked = true }
+                    if isMaskedAuthValue(value, isAuthColumn: kind.isAuth, isStructuredColumn: kind.isStructured) {
+                        sawMaskedInAuthContext = true
+                    }
                     for keyData in extractHex16Keys(from: value) where seen.insert(keyData).inserted {
-                        candidates.append(keyData)
+                        if kind.isAuth || kind.isStructured {
+                            priorityCandidates.append(keyData)
+                        } else {
+                            fallbackCandidates.append(keyData)
+                        }
                     }
                 }
+                rc = sqlite3_step(stmt)
             }
+            guard rc == SQLITE_DONE else { throw MiFitnessSqliteError.sqliteOpenFailed }
         }
 
-        if !candidates.isEmpty { return candidates }
-        if sawMasked { throw MiFitnessSqliteError.authKeyMasked }
+        if !priorityCandidates.isEmpty { return priorityCandidates + fallbackCandidates }
+        if sawMaskedInAuthContext { throw MiFitnessSqliteError.authKeyMasked }
+        if !fallbackCandidates.isEmpty { return fallbackCandidates }
         throw MiFitnessSqliteError.noCandidateKeysFound
     }
 
@@ -186,9 +199,7 @@ public final class MiFitnessSqlitePicker {
         requireSecurityScope: Bool = false
     ) throws -> [Data] {
         let bundle = try copySynchronizedBundle(
-            from: sourceDirectory,
-            to: sandboxRoot,
-            requireSecurityScope: requireSecurityScope
+            from: sourceDirectory, to: sandboxRoot, requireSecurityScope: requireSecurityScope
         )
         defer { cleanupSandbox(bundle) }
         return try extractCandidateAuthKeys(from: bundle)
@@ -198,31 +209,65 @@ public final class MiFitnessSqlitePicker {
         try? fileManager.removeItem(at: bundle.sandboxDirectory)
     }
 
-    private func fetchUserTableNames(db: OpaquePointer) -> [String] {
+    private func isRegularReadableFile(at url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { return false }
+        let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+        if values?.isSymbolicLink == true { return false }
+        return values?.isRegularFile ?? true
+    }
+
+    private func streamCopyProtectedFile(from source: URL, to destination: URL) throws -> Int64 {
+        let reader = try FileHandle(forReadingFrom: source)
+        defer { try? reader.close() }
+        guard fileManager.createFile(
+            atPath: destination.path,
+            contents: nil,
+            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        ) else { throw MiFitnessSqliteError.copyFailed }
+        let writer = try FileHandle(forWritingTo: destination)
+        defer { try? writer.close() }
+
+        var total: Int64 = 0
+        while let chunk = try reader.read(upToCount: Self.streamChunkBytes), !chunk.isEmpty {
+            try writer.write(contentsOf: chunk)
+            total += Int64(chunk.count)
+        }
+        return total
+    }
+
+    private func fetchUserTableNames(db: OpaquePointer) throws -> [String] {
         var stmt: OpaquePointer?
         let sql = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';"
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw MiFitnessSqliteError.sqliteOpenFailed
+        }
         defer { sqlite3_finalize(stmt) }
         var names: [String] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            if let ptr = sqlite3_column_text(stmt, 0) {
-                names.append(String(cString: ptr))
-            }
+        var rc = sqlite3_step(stmt)
+        while rc == SQLITE_ROW {
+            if let ptr = sqlite3_column_text(stmt, 0) { names.append(String(cString: ptr)) }
+            rc = sqlite3_step(stmt)
         }
+        guard rc == SQLITE_DONE else { throw MiFitnessSqliteError.sqliteOpenFailed }
         return names
     }
 
-    private func isMaskedAuthValue(_ text: String) -> Bool {
+    private func isMaskedAuthValue(_ text: String, isAuthColumn: Bool, isStructuredColumn: Bool) -> Bool {
         let low = text.lowercased()
-        return low.contains("****") || low.contains("masked") || low.contains("redacted")
+        let hasMaskToken = low.contains("****") || low.contains("masked") || low.contains("redacted")
+        guard hasMaskToken else { return false }
+        if isAuthColumn { return true }
+        if isStructuredColumn {
+            return Self.authColHints.contains { low.contains($0) }
+        }
+        return false
     }
 
     private func extractHex16Keys(from text: String) -> [Data] {
         let ns = text as NSString
         let matches = Self.hexKeyRegex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        return matches.compactMap { match -> Data? in
-            decodeHex16(ns.substring(with: match.range))
-        }
+        return matches.compactMap { decodeHex16(ns.substring(with: $0.range)) }
     }
 
     private func decodeHex16(_ hex: String) -> Data? {
