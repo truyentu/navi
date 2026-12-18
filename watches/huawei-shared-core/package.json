@@ -1,0 +1,15 @@
+{
+  "name": "navi2-huawei-shared-core",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Zero-SDK strict TypeScript shared core for Navi2 Huawei watches (compiles to ES5.1 for Lite Wearable)",
+  "scripts": {
+    "build:es5": "node scripts/emit-dual.mjs",
+    "test": "node scripts/emit-dual.mjs && node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "acorn": "^8.14.0",
+    "typescript": "^5.7.3"
+  }
+}
