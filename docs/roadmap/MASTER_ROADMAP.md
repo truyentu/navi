@@ -1,6 +1,6 @@
 # MASTER_ROADMAP.md — Bản đồ Tổng thể `navi2` (`M0 → M4` • Rolling-Wave 6-Lane)
 
-**Trạng thái:** `[CURRENT]` • **Cập nhật:** 18/12/2026 • **Nguyên tắc Lập kế hoạch:** **Rolling-Wave** — chỉ lập Detailed Plan (`PLAN.md` + `TASKS.md` + `ACCEPTANCE.md`) cho **cột mốc sắp chạy kế tiếp** sau khi Exit Gate của mốc trước đã PASS 100% (chống phình tài liệu và lệch hợp đồng).
+**Trạng thái:** `[CURRENT]` • **Cập nhật:** 19/12/2026 • **Nguyên tắc Lập kế hoạch:** **Rolling-Wave** — chỉ lập Detailed Plan (`PLAN.md` + `TASKS.md` + `ACCEPTANCE.md`) cho **cột mốc sắp chạy kế tiếp** sau khi Exit Gate của mốc trước đã PASS 100% (chống phình tài liệu và lệch hợp đồng).
 
 ---
 
@@ -37,3 +37,11 @@
 | **AG-3** | `wt-ios/` (`lane/mobile-ios`) | `M10` | [LANE_IOS.md](../lanes/LANE_IOS.md) |
 | **AG-4** | `wt-android/` (`lane/mobile-android`) | `M11` | [LANE_ANDROID.md](../lanes/LANE_ANDROID.md) |
 | **AG-5** | `wt-watches/` (`lane/watches-v1`) | `M12`, `M13`, `M15` *(v1.1+: `M14`)* | [LANE_WATCHES.md](../lanes/LANE_WATCHES.md) |
+
+---
+
+## 4. Backlog Tính năng Mở rộng Cho `M2` / `v1.1` *(Không chạm `contracts-v1.0.0` Wave 1)*
+- **`Multi-Alert Landscape Free-Ride HUD` (`D-013`):** Mở rộng chế độ `start_free_ride()` chạy nền song song với Google Maps / app dẫn đường khác (không cần tạo tuyến trong `navi2`):
+  - **Hàng đợi đa cảnh báo phía trước (tối đa 3 biển báo/camera + khoảng cách đếm ngược):** camera phạt nguội/tốc độ, cấm đi thẳng, cấm quay đầu, cấm rẽ, khu dân cư; hiển thị cùng biển giới hạn tốc độ, tốc độ hiện tại đổi màu khi vượt tốc, và tên đường.
+  - **Bố cục Xoay Ngang (`Landscape HUD`) + Dọc (`Portrait`)** chuyên dụng cho Xiaomi Band capsule (`M12`) và đồng bộ Huawei (`M13`/`M15`).
+  - **Điều kiện mở khóa:** Thực hiện trong `M2` / `v1.1` bằng ADR nâng cấp append-only `contracts-v1.1` (`upcoming_alerts[<=3]` trên `UWP` & `UniFFI`) kết hợp dữ liệu biển báo đường phố rời trong pipeline ETL `M2` (`D-008`) — **giữ nguyên 100% `contracts-v1.0.0` suốt Wave 1**.
