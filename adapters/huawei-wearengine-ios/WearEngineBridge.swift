@@ -1,18 +1,9 @@
 import Foundation
 
 private struct PendingP2pSlot { let base64Utf8: Data; let isCriticalP0: Bool; let enqueuedAtMs: UInt64 }
-private struct QueuedSdkDispatch { let payload: Data; let token: UInt64; let startedAtMs: UInt64 }
-private struct CompletionPost {
-    let drain: Bool
-    let successCb: (() -> Void)?
-    let failure: FailureSideEffects?
-}
-
-private struct FailureSideEffects {
-    let shouldOpenHuaweiHealth: Bool
-    let error: WearEngineBridgeError
-    let errorCallback: ((WearEngineBridgeError) -> Void)?
-}
+private struct QueuedSdkDispatch { let payload: Data; let token: UInt64; let startedAtMs: UInt64; let startedAtMonoMs: UInt64 }
+private struct CompletionPost { let drain: Bool; let successCb: (() -> Void)?; let failure: FailureSideEffects? }
+private struct FailureSideEffects { let shouldOpenHuaweiHealth: Bool; let error: WearEngineBridgeError; let errorCallback: ((WearEngineBridgeError) -> Void)? }
 
 public final class WearEngineBridge {
     public static let defaultForceUnlockMs: UInt64 = 2_000
@@ -144,7 +135,7 @@ public final class WearEngineBridge {
                 return (false, .queuedLatestOnly(replacedPrevious: replaced))
             }
             let token = reserveInFlightLocked(startedAtMs: nowMs)
-            queuedDispatch = QueuedSdkDispatch(payload: payload, token: token, startedAtMs: nowMs)
+            queuedDispatch = QueuedSdkDispatch(payload: payload, token: token, startedAtMs: nowMs, startedAtMonoMs: nowMsProvider())
             return (true, .dispatched(base64Chars: payload.count))
         }
         if shouldDrain { drainSdkDispatchIfNeeded() }
@@ -208,12 +199,12 @@ public final class WearEngineBridge {
             firstPass = false
             guard let job else { return }
             sdkClient.sendP2pMessage(job.payload) { [weak self] code in
-                self?.handleSendCompletion(token: job.token, code: code, startedAtMs: job.startedAtMs)
+                self?.handleSendCompletion(token: job.token, code: code, startedAtMs: job.startedAtMs, startedAtMonoMs: job.startedAtMonoMs)
             }
         }
     }
 
-    private func handleSendCompletion(token: UInt64, code: Int, startedAtMs: UInt64) {
+    private func handleSendCompletion(token: UInt64, code: Int, startedAtMs: UInt64, startedAtMonoMs: UInt64) {
         let post = withLock { () -> CompletionPost in
             guard token == activeTransferToken else { return CompletionPost(drain: false, successCb: nil, failure: nil) }
             _isTransferring = false
@@ -226,9 +217,12 @@ public final class WearEngineBridge {
                 let okCb = _onSendSucceeded
                 if let next = pendingSlot {
                     pendingSlot = nil
-                    let nextStart = max(nowMsProvider(), max(startedAtMs, next.enqueuedAtMs))
+                    let monoNow = nowMsProvider()
+                    let elapsed = monoNow >= startedAtMonoMs ? (monoNow - startedAtMonoMs) : 0
+                    let (sum, ovf) = startedAtMs.addingReportingOverflow(elapsed)
+                    let nextStart = max(ovf ? UInt64.max : sum, next.enqueuedAtMs)
                     let nextToken = reserveInFlightLocked(startedAtMs: nextStart)
-                    queuedDispatch = QueuedSdkDispatch(payload: next.base64Utf8, token: nextToken, startedAtMs: nextStart)
+                    queuedDispatch = QueuedSdkDispatch(payload: next.base64Utf8, token: nextToken, startedAtMs: nextStart, startedAtMonoMs: monoNow)
                     return CompletionPost(drain: true, successCb: okCb, failure: nil)
                 }
                 return CompletionPost(drain: false, successCb: okCb, failure: nil)

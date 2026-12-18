@@ -79,8 +79,7 @@ public final class HuaweiUwpSessionBridge {
             }
 
             let withinCooldown = lastNonCriticalPumpMs > 0
-                && nowMs >= lastNonCriticalPumpMs
-                && (nowMs - lastNonCriticalPumpMs) < minIntervalMs
+                && (nowMs < lastNonCriticalPumpMs || (nowMs - lastNonCriticalPumpMs) < minIntervalMs)
 
             func commitNonCritical(_ pkt: TxPacket) -> (TxPacket, UInt64) {
                 let prev = lastNonCriticalPumpMs
@@ -142,11 +141,10 @@ public final class HuaweiUwpSessionBridge {
             lock.unlock()
             return outcome
         } catch {
-            if !isP0 {
-                lock.lock()
-                if lastNonCriticalPumpMs == nowMs { lastNonCriticalPumpMs = prevNonCriticalMs }
-                lock.unlock()
-            }
+            lock.lock()
+            coreSession.ackTxFrame(seq: pkt.seq, nowMs: nowMs)
+            if !isP0 && lastNonCriticalPumpMs == nowMs { lastNonCriticalPumpMs = prevNonCriticalMs }
+            lock.unlock()
             throw error
         }
     }
