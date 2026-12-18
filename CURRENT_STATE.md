@@ -1,15 +1,15 @@
 # CURRENT_STATE.md — Ảnh chụp Trạng thái Dự án `navi2`
 
-**Trạng thái:** `[CURRENT]` • **Cập nhật:** 18/12/2026 • **Người ghi duy nhất:** `AG-0` • **Trần cứng:** `≤ 150 dòng`
+**Trạng thái:** `[CURRENT]` • **Cập nhật:** 19/12/2026 • **Người ghi duy nhất:** `AG-0` • **Trần cứng:** `≤ 150 dòng`
 
 ## 1. Tóm tắt Vị trí Hiện tại
 | Thuộc tính | Giá trị hiện tại |
 | :--- | :--- |
-| **Cột mốc hiện hành** | **`M1 / Wave 1 — MERGE DAG M1-G1.2 ĐẠT 4/5 NÚT`** → **Đã merge xanh `backend` (`#1`), `core-rust` (`#2`), `watches-v1` (`#3`), `mobile-android` (`#4b`)** vào `main`; **chặn fail-closed Nút #4a `lane/mobile-ios`** chờ `AG-3` vá `1` Blocker + `2` Major từ `brand-code-reviewer` (`DISPATCH.md`) trước khi gắn tag **`wave-1`** |
+| **Cột mốc hiện hành** | **`M1 / WAVE 1 HOÀN TẤT 5/5 NÚT DAG (M1-G1.2 PASS)`** → Toàn bộ 5 nhánh (`backend`, `core-rust`, `watches-v1`, `mobile-android`, `mobile-ios`) đã merge sạch vào `main` (`tag wave-1`); chuyển sang **Wave 2 (`M1-G1.3`: gỡ Stub → Rust SDK thật + `PoC-H1/H2`)** |
 | **Đặc tả gốc đã duyệt** | [docs/design-spec-v1.md](docs/design-spec-v1.md) (`v1.2`, `452` dòng — đã đồng bộ 4 Anchor Models) |
-| **Trạng thái Git & Worktree** | Nhánh `main` đã tích hợp `backend/`, `core-rust/`, `profiles/`, `watches/`, `mobile-android/`, `adapters/*-android*`; tag **`contracts-v1.0.0` (`f7acb7e`)**; `AG-1/2/4/5` nghỉ chờ `wave-1`, chỉ `AG-3` sửa R3 `M1-I3` |
+| **Trạng thái Git & Worktree** | Nhánh `main` đã tích hợp đủ 5 lane (`backend/`, `core-rust/`, `profiles/`, `watches/`, `mobile-android/`, `mobile-ios/`, `adapters/*`); tags **`contracts-v1.0.0` (`f7acb7e`)** & **`wave-1`**; 5 worktree chuẩn bị `git rebase wave-1` cho Wave 2 (`DISPATCH.md`) |
 | **Trạng thái `contracts/`** | **FROZEN (`contracts-v1.0.0` suốt Wave 1 theo [ADR-006](docs/decisions/ADR-006-wave1-contracts-freeze-and-v101-cr-deferral.md)):** `contracts/CONTRACTS_SHA256.txt` (`23` files, `d3a3093`) nguyên vẹn trong `.audit/protected_checksums.sha256`; `CR-B1-01/02/B3-01` gom sang `v1.0.1`/`M2` (`D-009`) |
-| **Trạng thái `gate_local`** | **ACTIVE & SEALED (`d6dedef`):** `gate_local.py --strict --lane=AG-0` PASS (`9/9`) trên toàn bộ 4 nút đã merge, `68/68` cargo test, `29/29` backend test, `15/15` replay PASS; CI `50326538597` (`#1`), `50354658200` (`#2`), `50354862376` (`#3`) PASS |
+| **Trạng thái `gate_local`** | **ACTIVE & SEALED (`d6dedef`):** Trên `main` sau merge 5/5 nút (`9523062`): `gate_local.py --strict --lane=AG-0` **PASS 9/9**, `pytest tests/` **115/115**, `pytest backend/tests/` **29/29**, `cargo test` **68/68**, `test_package_sdk.py` **7/7**, `replay_runner` **15/15**, `macos-15` XCTest **72/72** |
 | **Kế hoạch Sóng Kế tiếp** | **`M1 / Wave 1–2` READY:** [docs/roadmap/M1_v1_anchors/PLAN.md](docs/roadmap/M1_v1_anchors/PLAN.md) + `TASKS.md` + `ACCEPTANCE.md` & 5 [docs/lanes/LANE_*.md](docs/lanes/LANE_BACKEND.md) đã điền đủ task Wave 1 |
 | **Chiến lược 4 Anchor Model** | **Đợt 1 (`v1.0`):** `Band 9` + `Band 9 Pro` (Xiaomi) & `Watch Fit 5` (Huawei) • **Đợt 2 (`v1.1`):** `Bip 6` (Amazfit) & `Forerunner 165` (Garmin) |
 
@@ -26,12 +26,13 @@
 - [x] **Merge DAG Nút #1 — `lane/backend` (`M09` • `M1-B1..B3`, `238fb39`):** `backend/` (9/9 endpoint `openapi-v1.yaml`), `29/29` `pytest backend/tests/` PASS + CI `50326538597` PASS.
 - [x] **Merge DAG Nút #2 — `lane/core-rust` (`M02..M08` + `profiles/` • `M1-C1..C4`, `947550b`):** `68/68` `cargo test --workspace -j 4`, `7/7` `test_package_sdk.py`, `15/15` Golden Traces, `CORE_SDK_SHA256.txt` + `gate_local 9/9` + CI `50354658200` PASS.
 - [x] **Merge DAG Nút #3 — `lane/watches-v1` (`M12`, `M13`, `M15` • `M1-W1..W3`, `9064f42`):** Xiaomi Vela (`capsule.rpk`, `band-pro.rpk`) + Huawei Core ES5.1 + Huawei Lite Fit 5 (`408*480`) & Round (`466*466`), `WATCH_ARTIFACTS_SHA256.txt` (4 hash), `75/75` watch tests, `gate_local 9/9` + CI `50354862376` PASS.
-- [x] **Merge DAG Nút #4b — `lane/mobile-android` (`M11` • `M1-A1..A3`, `4f18916`):** Dual-flavor Compose (`playStore` `0` hits thanh toán ngoài + `directAppGallery`), FGS/Zalo/GMaps/OEM Wizard + 2 adapter tách rời, `153/153` tests PASS, `gate_local 9/9` + `15/15` replay PASS.
+- [x] **Merge DAG Nút #4b — `lane/mobile-android` (`M11` • `M1-A1..A3`, `24e625b`):** Dual-flavor Compose (`playStore` `0` hits thanh toán ngoài + `directAppGallery`), FGS/Zalo/GMaps/OEM Wizard + 2 adapter tách rời, `153/153` tests PASS, `gate_local 9/9` + `15/15` replay PASS.
+- [x] **Merge DAG Nút #4a — `lane/mobile-ios` (`M10` • `M1-I1..I3`, `9523062` từ `de33099`):** Thin SwiftUI + `XiaomiIosBleV2` & `HuaweiWearEngineIos` tách rời; đã đóng sạch `B-1`/`M-1`/`M-2`/`m-1..m-4`, `brand-spec-reviewer` PASS + `brand-code-reviewer` **APPROVED** (`0/0/0`) + chủ dự án duyệt R3; `macos-15` Run `50370027843` (`72/72` XCTest) & `ci-gates` `50370861806` PASS → **Hoàn tất 5/5 nút DAG `M1-G1.2` & gắn `tag wave-1`**.
 
-## 3. Việc Kế tiếp (`M1 / Chốt tag wave-1 → Wave 2 M1-G1.3`)
-1. **`AG-3` (`lane/mobile-ios` — duy nhất còn mở ở Wave 1):** Vá dứt điểm `B-1` (self-deadlock `txWriteLock`), `M-1` (`willRestoreState` CoreBluetooth) và `M-2` (lệch AES-CCM TX nonce) theo [DISPATCH.md](docs/lanes/DISPATCH.md), chạy xanh `macos-15` CI + `ci-gates`.
-2. **`AG-0` (`main`):** Re-verify `brand-code-reviewer` APPROVED cho `M1-I3` → merge **Nút #4a `lane/mobile-ios`** → gắn tag **`wave-1`** → khởi động Wave 2 (`M1-G1.3`: nối `NaviCore.xcframework` & `navi-core.aar`, xử lý `D-010`/`D-011`).
+## 3. Việc Kế tiếp (`M1 / Wave 2 — M1-G1.3 → PoC-H1/H2`)
+1. **Lập kế hoạch & khởi động Wave 2 (`M1-G1.3`):** Nâng cấp `.github/workflows/ios-build.yml` + Android NDK để đóng gói **`NaviCore.xcframework` & `navi-core.aar` thật** ([m1-wave2-integration-runbook.md](docs/plans/m1-wave2-integration-runbook.md)), chốt quyết định `D-009` (`contracts-v1.0.1`), và giao việc song song cho 5 worktree sau khi `git rebase wave-1` để đóng `D-010`/`D-011`/`D-012` (gỡ sạch `SwiftStub`/`KotlinStub`, thêm `rustls` TLS, đồng bộ full 11-field profile & `@system.interconnect` framing).
+2. **Bench phần cứng `PoC-H1` & `PoC-H2` (`M1-G2.1..G2.3`):** Đo thực máy trên `Band 9` / `Band 9 Pro` / `Watch Fit 5` theo [m1-poc-h1-h2-report.md](docs/plans/m1-poc-h1-h2-report.md) để đóng `D-001`/`D-002` và gắn tag **`m1-v1-anchors`**.
 
 ## 4. Điểm Nghẽn / Rủi ro Phần cứng Đang Theo dõi
-- Xem 11 mục đang mở tại [DEBT.md](DEBT.md) (`D-001`..`D-005`, `D-007`..`D-012`) — gồm 4 cổng thực máy `PoC-H1..H4`, `M2` ETL (`D-007`/`D-008`), `contracts-v1.0.1` (`D-009`), Wave 2 SDK/TLS/hardening (`D-010`..`D-012`), và `D-005` (`M4`); **`D-006` đã đóng** tại [DEBT_CLOSED.md](docs/history/DEBT_CLOSED.md).
+- Xem 12 mục đang mở tại [DEBT.md](DEBT.md) (`D-001`..`D-005`, `D-007`..`D-013`) — gồm 4 cổng thực máy `PoC-H1..H4`, `M2` ETL (`D-007`/`D-008`), `contracts-v1.0.1` (`D-009`), Wave 2 SDK/TLS/hardening (`D-010`..`D-012`), backlog `M2/v1.1` `Multi-Alert Landscape Free-Ride HUD` (`D-013`), và `D-005` (`M4`); **`D-006` đã đóng** tại [DEBT_CLOSED.md](docs/history/DEBT_CLOSED.md).
 - **Luật cắt bớt:** Khi đóng `M0` và mở `M1`, đẩy mục hoàn thành cũ sang [docs/history/SP_LOG.md](docs/history/SP_LOG.md) để luôn giữ file này `≤ 150 dòng`.

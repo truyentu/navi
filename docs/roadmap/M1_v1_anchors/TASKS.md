@@ -1,6 +1,6 @@
 # M1 (Wave 1–2) — Danh sách Tác vụ Chi tiết (`TASKS.md`)
 
-**Trạng thái:** `[CURRENT]` • **Cập nhật:** 18/12/2026 • **Chế độ:** 5 Worker Song song (`AG-1..AG-5`) + `AG-0` Integrator • **Quy tắc:** TDD (test fail trước, code tối thiểu sau), chỉ đánh dấu `[x]` khi có bằng chứng lệnh PASS thật; báo cáo tiến độ tại `shared_status/LANE_<X>.md`.
+**Trạng thái:** `[CURRENT]` • **Cập nhật:** 19/12/2026 • **Chế độ:** 5 Worker Song song (`AG-1..AG-5`) + `AG-0` Integrator • **Quy tắc:** TDD (test fail trước, code tối thiểu sau), chỉ đánh dấu `[x]` khi có bằng chứng lệnh PASS thật; báo cáo tiến độ tại `shared_status/LANE_<X>.md`.
 
 ---
 
@@ -30,8 +30,8 @@
 - [x] **M1-I1.2 (`R2`):** Implement Vertical Feature Slices `Onboarding`, `MapRouting` (`MapLibre Native`, tắt `1.1×` lag), `Search` (debounce `300–350 ms`, LRU 24h), `ShareExtension` + Clipboard parser *(R2 PASS @ `51fc8a1`)*.
 - [x] **M1-I2.1 (`R2`):** Implement `CLServiceSession` + `CLLocationUpdate.liveUpdates(.automotiveNavigation)` + `CLBackgroundActivitySession` + `CMAltimeter`/`CMMotionManager`, Dynamic Island Live Activity & TTS tiếng Việt *(R2 PASS @ `503f92b`, `macos-15` `#50320536857` `31/31` XCTest)*.
 - [x] **M1-I2.2 (`R2`):** Implement `WatchDashboard` + Live Watch Preview (`Tùy chỉnh Chữ & Màu` trong `clamp()`, 4 chế độ Sleep/`Auto Eco`, Haptic Matrix), `RideJournal` SQLite + GPX, Non-IAP 7 ngày Trial + Apple IAP + `3.1.3(b)` sync (`SKError.paymentNotAllowed`-safe, **0 chuỗi chuyển khoản**) *(R2 PASS @ `503f92b`)*.
-- [ ] **M1-I3.1 (`R3`):** Implement 2 adapter tách rời `adapters/xiaomi-ios-blev2/` (`CoreBluetooth 0xFE95`, State Restoration, `UIDocumentPicker` copy đủ `manifest.sqlite + -wal + -shm`, Auto-Yield, `.rpk` offline) và `adapters/huawei-wearengine-ios/` (`WESErrorCode = 9`, cảnh báo nền RAM 4–6 GB) *(HOLD @ `86ea8703`: `macos-15` `#50348894239` PASS & `brand-spec-reviewer` PASS, nhưng `brand-code-reviewer` REJECTED 1 Blocker `B-1` + 2 Major `M-1`/`M-2` → xem `DISPATCH.md`)*.
-- [ ] **M1-I3.2 (`R2`):** Xác nhận `gate_local --strict --lane=AG-3` PASS + vá xong `B-1`/`M-1`/`M-2` + `brand-code-reviewer` APPROVED → merge Nút #4a & gắn tag `wave-1`.
+- [x] **M1-I3.1 (`R3`):** Implement 2 adapter tách rời `adapters/xiaomi-ios-blev2/` (`CoreBluetooth 0xFE95`, State Restoration, `UIDocumentPicker` copy đủ `manifest.sqlite + -wal + -shm`, Auto-Yield, `.rpk` offline) và `adapters/huawei-wearengine-ios/` (`WESErrorCode = 9`, cảnh báo nền RAM 4–6 GB) *(R3 `brand-spec-reviewer` PASS + `brand-code-reviewer` APPROVED `0/0/0` sau khi đóng sạch `B-1`/`M-1`/`M-2`/`m-1..m-4` + chủ dự án duyệt R3 → MERGED Nút #4a vào `main` @ `9523062` từ `de33099`)*.
+- [x] **M1-I3.2 (`R2`):** `macos-15` Run `50370027843` (`72/72` XCTest PASS), `ci-gates` `50370861806` PASS, `gate_local --strict --lane=AG-0` (**9/9 PASS**) → **MERGED Nút #4a DAG vào `main` (`9523062`) & gắn `tag wave-1`**.
 
 ### `AG-4` (`lane/mobile-android` • `M11` — Thin Compose Shell & Android Adapters)
 - [x] **M1-A1.1 (`R2`):** Dựng Gradle project `mobile-android/` với 2 flavor `playStore` & `directAppGallery` dùng `sim-mock/navi-mock-core/KotlinStub/` & `sim-mock/navi-mock-api/`; viết tests Onboarding (`48×48 dp`, Airplane + font `200%`) & 31/31 `error_catalog.json` *(MERGED Nút #4b vào `main`)*.
@@ -54,7 +54,7 @@
 ## Wave 2 — Hợp nhất DAG (`AG-0`), Chuyển Sang SDK Thật & Bench Phần cứng `PoC-H1/H2`
 
 - [x] **M1-G1.1 (`R2` • `AG-0`):** Thêm `.github/workflows/ios-build.yml` (`macos-15`, `dc5fa48`, Run `50296321908` PASS → đóng `D-006`); đóng `CR-AG5-001` (`d6dedef`, Run `50314337114` PASS); ban hành [ADR-006](../../decisions/ADR-006-wave1-contracts-freeze-and-v101-cr-deferral.md) chốt giữ đóng băng `contracts-v1.0.0` suốt Wave 1 (`CR-B1-01/02/B3-01` → `D-009`), dựng [DISPATCH.md](../../lanes/DISPATCH.md) + runbook Wave 2, & ghi nhận duyệt checkpoint R3 (`M1-B1`, `M1-C1..C3`, `M1-W1`).
-- [ ] **M1-G1.2 (`R2` • `AG-0`):** Merge Wave 1 theo DAG: **`[x] #1 lane/backend` (`238fb39`) → `[x] #2 lane/core-rust` (`947550b`) → `[x] #3 lane/watches-v1` (`9064f42`) → `[x] #4b lane/mobile-android` (MERGED)**; **CHẶN FAIL-CLOSED `[ ] #4a lane/mobile-ios`** chờ `AG-3` vá `B-1`/`M-1`/`M-2` + re-verify `brand-code-reviewer` APPROVED → rồi gắn tag `wave-1`.
+- [x] **M1-G1.2 (`R2` • `AG-0`):** Merge Wave 1 theo DAG **5/5 nút hoàn tất**: **`#1 lane/backend` (`238fb39`) → `#2 lane/core-rust` (`947550b`) → `#3 lane/watches-v1` (`9064f42`) → `#4b lane/mobile-android` (`24e625b`) → `#4a lane/mobile-ios` (`9523062`, R3 APPROVED `0/0/0`)**; xác minh `gate_local 9/9`, `115/115` pytest, `29/29` backend, `68/68` cargo, `7/7` sdk, `15/15` replay & CI xanh trên `main` → gắn **`tag wave-1`**.
 - [ ] **M1-G1.3 (`R2` • `AG-3` + `AG-4`):** Thay `SwiftStub`/`KotlinStub` bằng `NaviCore.xcframework` & `navi-core.aar` khớp `CORE_SDK_SHA256.txt`, xác nhận E2E kết nối Backend & 3 Watch Anchor thật.
 - [ ] **M1-G2.1 (`R3` • `AG-0` + `AG-2` + `AG-5`):** Thực thi **PoC-H1** trên `Xiaomi Smart Band 9` + `Band 9 Pro` (sideload/gỡ `.rpk` offline, 4h Soak Test `14.400` nhịp, `0` OOM/reboot, `0` `Xiaomi SmartHub`, `30s` `Auto-Yield BLE`, xác minh Non-Root Android `authKey` UX → đóng `D-001`).
 - [ ] **M1-G2.2 (`R3` • `AG-0` + `AG-3` + `AG-5`):** Thực thi **PoC-H2** trên `Huawei Watch Fit 5` (`Non-Blocking Safe-Boot < 50 ms`, `0` Error 30/40/47, 60p `1–2 msg/s` `0` OOM trên iPhone RAM 4–6 GB + Android, xác nhận hồ sơ Huawei Enterprise → đóng `D-002`).
