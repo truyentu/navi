@@ -183,4 +183,27 @@ final class HuaweiBridgeAndJournalHardeningTests: XCTestCase {
         XCTAssertThrowsError(try store.fetchParkedPin()) { XCTAssertEqual($0 as? RideJournalError, .statementFailed) }
         XCTAssertThrowsError(try store.clearParkedPin()) { XCTAssertEqual($0 as? RideJournalError, .statementFailed) }
     }
+
+    func testWearEngineBridgeDefaultForceUnlock1500MsAndMaxBase64ClampedAt1024() throws {
+        XCTAssertEqual(WearEngineBridge.defaultForceUnlockMs, 1_500)
+        XCTAssertEqual(WearEngineBridge.defaultMaxBase64Chars, 1_024)
+
+        let heldSdk = SyncHuaweiSdkMock()
+        let bridge = WearEngineBridge(sdkClient: heldSdk, maxBase64Chars: 4_096)
+        let oversized = Data(repeating: 0x5A, count: 800) // 1068 Base64 chars > 1024 ceiling
+        XCTAssertThrowsError(try bridge.sendUwpFrame(oversized, nowMs: 1_000)) { err in
+            XCTAssertEqual(err as? WearEngineBridgeError, .payloadTooLarge(base64Chars: 1_068, limit: 1_024))
+        }
+
+        final class HoldSdk: WearEngineSdkClientProtocol {
+            var onReceivePeerMessage: ((Data) -> Void)?
+            func pingPeer(completion: @escaping (Int) -> Void) { completion(0) }
+            func sendP2pMessage(_ base64Utf8: Data, completion: @escaping (Int) -> Void) {}
+            func openHuaweiHealthForAppSwitch() -> Bool { true }
+        }
+        let defaultBridge = WearEngineBridge(sdkClient: HoldSdk())
+        _ = try defaultBridge.sendUwpFrame(Data([0xA1, 0x02, 1, 0, 1]), nowMs: 10_000)
+        XCTAssertNil(defaultBridge.evaluateWatchdog(nowMs: 11_499))
+        XCTAssertEqual(defaultBridge.evaluateWatchdog(nowMs: 11_500), .updatingStuck(stalledMs: 1_500))
+    }
 }

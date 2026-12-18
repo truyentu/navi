@@ -6,7 +6,7 @@ private struct CompletionPost { let drain: Bool; let successCb: (() -> Void)?; l
 private struct FailureSideEffects { let shouldOpenHuaweiHealth: Bool; let error: WearEngineBridgeError; let errorCallback: ((WearEngineBridgeError) -> Void)? }
 
 public final class WearEngineBridge {
-    public static let defaultForceUnlockMs: UInt64 = 2_000
+    public static let defaultForceUnlockMs: UInt64 = 1_500
     public static let defaultMaxBase64Chars: Int = 1_024
     public static let defaultMaxAppSwitchRetries: Int = 2
 
@@ -69,7 +69,7 @@ public final class WearEngineBridge {
     ) {
         self.sdkClient = sdkClient
         self.forceUnlockMs = max(100, min(5_000, forceUnlockMs))
-        self.maxBase64Chars = max(128, min(4_096, maxBase64Chars))
+        self.maxBase64Chars = max(128, min(Self.defaultMaxBase64Chars, maxBase64Chars))
         self.maxAppSwitchRetries = max(0, maxAppSwitchRetries)
         self.nowMsProvider = nowMsProvider
         self.sdkClient.onReceivePeerMessage = { [weak self] incoming in
