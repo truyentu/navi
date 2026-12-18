@@ -11,8 +11,12 @@ extension LiveCoreBluetoothCentralClient: CBPeripheralDelegate {
             centralManager?.cancelPeripheralConnection(peripheral)
             return
         }
-        guard let services = peripheral.services else { return }
-        for svc in services where svc.uuid == BleV2Constants.serviceUUID {
+        let fe95Services = (peripheral.services ?? []).filter { $0.uuid == BleV2Constants.serviceUUID }
+        guard !fe95Services.isEmpty else {
+            centralManager?.cancelPeripheralConnection(peripheral)
+            return
+        }
+        for svc in fe95Services {
             peripheral.discoverCharacteristics(
                 [BleV2Constants.txWriteCharacteristicUUID, BleV2Constants.rxNotifyCharacteristicUUID],
                 for: svc
@@ -38,9 +42,13 @@ extension LiveCoreBluetoothCentralClient: CBPeripheralDelegate {
                 if !char.isNotifying { rxToEnable = char }
             }
         }
-        if txChar005E != nil, rxChar005F?.isNotifying == true, readyNotifiedPeripheralId != peripheral.identifier {
-            readyNotifiedPeripheralId = peripheral.identifier
-            readyCb = _onDidBecomeReady
+        guard txChar005E != nil, let rxChar = rxChar005F else {
+            lock.unlock()
+            centralManager?.cancelPeripheralConnection(peripheral)
+            return
+        }
+        if rxChar.isNotifying {
+            readyCb = markPeripheralReadyLocked(peripheral.identifier)
         }
         lock.unlock()
         if let rxToEnable { peripheral.setNotifyValue(true, for: rxToEnable) }
@@ -51,15 +59,14 @@ extension LiveCoreBluetoothCentralClient: CBPeripheralDelegate {
         guard characteristic.uuid == BleV2Constants.rxNotifyCharacteristicUUID else { return }
         lock.lock()
         guard activePeripheral?.identifier == peripheral.identifier else { lock.unlock(); return }
-        if error != nil {
+        if error != nil || !characteristic.isNotifying {
             lock.unlock()
             centralManager?.cancelPeripheralConnection(peripheral)
             return
         }
         var readyCb: ((UUID) -> Void)?
-        if characteristic.isNotifying, txChar005E != nil, readyNotifiedPeripheralId != peripheral.identifier {
-            readyNotifiedPeripheralId = peripheral.identifier
-            readyCb = _onDidBecomeReady
+        if txChar005E != nil {
+            readyCb = markPeripheralReadyLocked(peripheral.identifier)
         }
         lock.unlock()
         readyCb?(peripheral.identifier)
@@ -106,6 +113,24 @@ extension LiveCoreBluetoothCentralClient: CBPeripheralDelegate {
         return connectedIds
     }
 
+    internal func bufferReadyPeripheralForTesting(_ pid: UUID) {
+        lock.lock()
+        let cb = markPeripheralReadyLocked(pid)
+        lock.unlock()
+        cb?(pid)
+    }
+
+    func markPeripheralReadyLocked(_ pid: UUID) -> ((UUID) -> Void)? {
+        guard readyNotifiedPeripheralId != pid else { return nil }
+        readyNotifiedPeripheralId = pid
+        if let cb = _onDidBecomeReady {
+            bufferedReadyPeripheralId = nil
+            return cb
+        }
+        bufferedReadyPeripheralId = pid
+        return nil
+    }
+
     func handleTerminalDisconnect(peripheralId: UUID, error: Error?) {
         lock.lock()
         if activePeripheral?.identifier == peripheralId || connectingPeripheralId == peripheralId {
@@ -122,6 +147,7 @@ extension LiveCoreBluetoothCentralClient: CBPeripheralDelegate {
         txChar005E = nil
         rxChar005F = nil
         readyNotifiedPeripheralId = nil
+        bufferedReadyPeripheralId = nil
         pendingWithoutResponseWrites = 0
     }
 
@@ -143,7 +169,7 @@ extension LiveCoreBluetoothCentralClient: CBPeripheralDelegate {
                 if char.uuid == BleV2Constants.txWriteCharacteristicUUID { txChar005E = char }
                 if char.uuid == BleV2Constants.rxNotifyCharacteristicUUID {
                     rxChar005F = char
-                    notifyTargets.append((peripheral, char))
+                    if !char.isNotifying { notifyTargets.append((peripheral, char)) }
                 }
             }
         }

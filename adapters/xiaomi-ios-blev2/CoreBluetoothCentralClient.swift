@@ -13,6 +13,7 @@ public final class LiveCoreBluetoothCentralClient: NSObject, CBCentralManagerDel
     var txChar005E: CBCharacteristic?
     var rxChar005F: CBCharacteristic?
     var readyNotifiedPeripheralId: UUID?
+    var bufferedReadyPeripheralId: UUID?
     var pendingWithoutResponseWrites = 0
     var pendingScanOnPowerOn = false
     var bufferedRestoredConnectedIds: [UUID] = []
@@ -31,7 +32,14 @@ public final class LiveCoreBluetoothCentralClient: NSObject, CBCentralManagerDel
     }
     public var onDidBecomeReady: ((UUID) -> Void)? {
         get { lock.lock(); defer { lock.unlock() }; return _onDidBecomeReady }
-        set { lock.lock(); defer { lock.unlock() }; _onDidBecomeReady = newValue }
+        set {
+            lock.lock()
+            _onDidBecomeReady = newValue
+            let pendingReady = (newValue != nil) ? bufferedReadyPeripheralId : nil
+            if pendingReady != nil { bufferedReadyPeripheralId = nil }
+            lock.unlock()
+            if let pendingReady { newValue?(pendingReady) }
+        }
     }
     public var onDidReceiveNotify005F: ((Data) -> Void)? {
         get { lock.lock(); defer { lock.unlock() }; return _onDidReceiveNotify005F }
@@ -69,7 +77,7 @@ public final class LiveCoreBluetoothCentralClient: NSObject, CBCentralManagerDel
         let peripheral = activePeripheral
         let char = txChar005E
         lock.unlock()
-        guard let peripheral, let char else { return false }
+        guard let peripheral, let char, peripheral.state == .connected else { return false }
         return char.properties.contains(.writeWithoutResponse) ? peripheral.canSendWriteWithoutResponse : true
     }
 
@@ -134,10 +142,20 @@ public final class LiveCoreBluetoothCentralClient: NSObject, CBCentralManagerDel
             }
         }
         guard let target = peripheral else { throw BleV2AdapterError.notConnected }
+        var previousToCancel: CBPeripheral?
         lock.lock()
+        if let prev = activePeripheral, prev.identifier != peripheralId {
+            previousToCancel = prev
+            clearActivePeripheralLocked()
+        } else if let prevId = connectingPeripheralId, prevId != peripheralId {
+            previousToCancel = knownPeripherals[prevId]
+            clearActivePeripheralLocked()
+        }
         connectingPeripheralId = peripheralId
         readyNotifiedPeripheralId = nil
+        bufferedReadyPeripheralId = nil
         lock.unlock()
+        if let previousToCancel { centralManager.cancelPeripheralConnection(previousToCancel) }
         target.delegate = self
         centralManager.connect(target, options: nil)
     }
@@ -147,7 +165,7 @@ public final class LiveCoreBluetoothCentralClient: NSObject, CBCentralManagerDel
         let peripheral = activePeripheral
         let char = txChar005E
         lock.unlock()
-        guard let peripheral, let char else { throw BleV2AdapterError.notConnected }
+        guard let peripheral, let char, peripheral.state == .connected else { throw BleV2AdapterError.notConnected }
         let writeType: CBCharacteristicWriteType = char.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
         if writeType == .withoutResponse {
             guard peripheral.canSendWriteWithoutResponse else { throw BleV2AdapterError.queueFull }
@@ -236,6 +254,12 @@ public final class LiveCoreBluetoothCentralClient: NSObject, CBCentralManagerDel
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         lock.lock()
         knownPeripherals[peripheral.identifier] = peripheral
+        let isExpected = (connectingPeripheralId == peripheral.identifier || activePeripheral?.identifier == peripheral.identifier)
+        guard isExpected else {
+            lock.unlock()
+            central.cancelPeripheralConnection(peripheral)
+            return
+        }
         clearActivePeripheralLocked()
         activePeripheral = peripheral
         lock.unlock()

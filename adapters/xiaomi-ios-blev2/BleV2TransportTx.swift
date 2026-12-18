@@ -1,6 +1,44 @@
 import Foundation
 
 extension BleV2Transport {
+    private static let estimatedCipherOverheadBytes = 28
+    private static let midFrameRetryWindowMs: UInt64 = 250
+
+    public var onWriteError: ((Error) -> Void)? {
+        get { withLock { _onWriteError } }
+        set { withLock { _onWriteError = newValue } }
+    }
+
+    func withTxWriteLock<T>(_ body: () throws -> T) rethrows -> T {
+        txWriteLock.lock()
+        withLock { _isTxWriteActive = true }
+        defer {
+            let deferred = withLock { finishTxWriteLocked() }
+            txWriteLock.unlock()
+            deferred?()
+        }
+        return try body()
+    }
+
+    private func finishTxWriteLocked() -> (() -> Void)? {
+        _isTxWriteActive = false
+        guard _deferredCapacityNotify else { return nil }
+        _deferredCapacityNotify = false
+        return _onWriteCapacityAvailable
+    }
+
+    private func validateTxStateLocked(requireAuthenticated: Bool) -> BleV2AdapterError? {
+        if let err = _lastWriteError {
+            _lastWriteError = nil
+            return .coreFailure(err.localizedDescription)
+        }
+        if _state == .linkLost { return .linkLost }
+        if requireAuthenticated {
+            return (_state == .authenticated && _activePeripheralId != nil) ? nil : .notAuthenticated
+        }
+        return (_activePeripheralId != nil && _state != .disconnected && _state != .yieldedToCompanion) ? nil : .notConnected
+    }
+
     public func handleIncomingNotify005F(_ data: Data, nowMs: UInt64) throws -> Data {
         enum Route { case handshake(Data, ((Data) -> Void)?), decrypted(Data, ((Data) -> Void)?) }
         let route: Route = try withLock {
@@ -25,12 +63,17 @@ extension BleV2Transport {
     func handlePeripheralReady(_ pid: UUID, nowMs: UInt64) {
         let cb: ((UUID) -> Void)? = withLock {
             guard _connectingPeripheralId == pid || _activePeripheralId == pid else { return nil }
-            _connectingPeripheralId = nil
-            _activePeripheralId = pid
-            if _state == .connecting || _state == .disconnected { _state = .connected }
             _lastWatchActivityMs = max(_lastWatchActivityMs, nowMs)
-            _pendingChunkCount = 0
-            return _onReadyForHandshake
+            if _state == .connecting || _state == .disconnected {
+                _connectingPeripheralId = nil
+                _activePeripheralId = pid
+                _state = .connected
+                _pendingChunkCount = 0
+                _lastWriteError = nil
+                return _onReadyForHandshake
+            }
+            if _state == .connected && _activePeripheralId == pid { return _onReadyForHandshake }
+            return nil
         }
         cb?(pid)
     }
@@ -48,25 +91,32 @@ extension BleV2Transport {
             _pendingChunkCount = max(0, _pendingChunkCount - max(0, count))
             _lastWatchActivityMs = max(_lastWatchActivityMs, nowMs)
             _writeReadyEpoch &+= 1
+            if _isTxWriteActive { _deferredCapacityNotify = true; return nil }
             return _onWriteCapacityAvailable
         }
         broadcastCapacityCondition()
         cb?()
     }
 
-    func handleWriteCompleted(count: Int) {
-        let cb: (() -> Void)? = withLock {
+    func handleWriteCompleted(count: Int, error: Error?) {
+        let (capCb, errCb): ((() -> Void)?, ((Error) -> Void)?) = withLock {
             _pendingChunkCount = max(0, _pendingChunkCount - max(0, count))
             _writeReadyEpoch &+= 1
-            return _onWriteCapacityAvailable
+            if let error {
+                _lastWriteError = error
+                return (nil, _onWriteError)
+            }
+            if _isTxWriteActive { _deferredCapacityNotify = true; return (nil, nil) }
+            return (_onWriteCapacityAvailable, nil)
         }
         broadcastCapacityCondition()
-        cb?()
+        if let error { errCb?(error) } else { capCb?() }
     }
 
     func notifyWriteCapacityUnlocked() {
         let cb: (() -> Void)? = withLock {
             _writeReadyEpoch &+= 1
+            if _isTxWriteActive { _deferredCapacityNotify = true; return nil }
             return _onWriteCapacityAvailable
         }
         broadcastCapacityCondition()
@@ -87,22 +137,41 @@ extension BleV2Transport {
         return chunks
     }
 
-    func writeReservedChunksUnderTxLock(_ chunks: [Data], deadlineMonoMs: UInt64) throws {
+    func writeReservedChunksUnderTxLock(_ chunks: [Data], deadlineMonoMs: UInt64, requireAuthenticated: Bool) throws {
         var written = 0
         do {
             for chunk in chunks {
                 while true {
-                    let epochBefore = withLock { _writeReadyEpoch }
+                    let (epochBefore, priorErr): (UInt64, Error?) = withLock {
+                        let err = _lastWriteError
+                        if err != nil { _lastWriteError = nil }
+                        return (_writeReadyEpoch, err)
+                    }
+                    if let priorErr { throw BleV2AdapterError.coreFailure(priorErr.localizedDescription) }
                     do {
                         try central.writeChunkTo005E(chunk)
                         written += 1
                         break
-                    } catch BleV2AdapterError.queueFull where deadlineMonoMs > 0 {
-                        try waitForCentralRetry(sinceEpoch: epochBefore, deadlineMonoMs: deadlineMonoMs)
+                    } catch BleV2AdapterError.queueFull {
+                        let retryDeadline = deadlineMonoMs > 0
+                            ? deadlineMonoMs
+                            : (written > 0 ? Self.saturatingAdd(Self.monotonicNowMs(), Self.midFrameRetryWindowMs) : 0)
+                        guard retryDeadline > 0 else { throw BleV2AdapterError.queueFull }
+                        try waitForCentralRetry(
+                            sinceEpoch: epochBefore,
+                            deadlineMonoMs: retryDeadline,
+                            requireAuthenticated: requireAuthenticated
+                        )
                     }
                 }
             }
-            withLock { _sentChunkCount += written }
+            let postErr: Error? = withLock {
+                _sentChunkCount += written
+                let err = _lastWriteError
+                if err != nil { _lastWriteError = nil }
+                return err
+            }
+            if let postErr { throw BleV2AdapterError.coreFailure(postErr.localizedDescription) }
         } catch {
             let unwritten = chunks.count - written
             withLock {
@@ -114,40 +183,45 @@ extension BleV2Transport {
     }
 
     private func sendEncryptedPayload(_ plaintext: Data, nowMs: UInt64, waitTimeoutMs: UInt64) throws -> Int {
-        txWriteLock.lock(); defer { txWriteLock.unlock() }
-        guard !plaintext.isEmpty else { throw BleV2AdapterError.emptyPayload }
-        let deadlineMonoMs: UInt64 = waitTimeoutMs > 0 ? (Self.monotonicNowMs() &+ waitTimeoutMs) : 0
-        let maxWriteLen = central.maxWriteValueLength
-        let effectiveChunk = max(20, min(configuredChunkBytes, maxWriteLen))
-        let preCheckNeeded = max(1, (plaintext.count + effectiveChunk - 1) / effectiveChunk)
-        guard preCheckNeeded <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
-        if deadlineMonoMs > 0 {
-            try waitForWriteCapacity(neededChunks: preCheckNeeded, deadlineMonoMs: deadlineMonoMs)
-        }
-
-        let (chunks, reserved) = try withLock { () throws -> ([Data], Bool) in
-            guard _state == .authenticated, _activePeripheralId != nil else { throw BleV2AdapterError.notAuthenticated }
-            guard _pendingChunkCount + preCheckNeeded <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
-            let encrypted = try core.bleV2EncryptFrame(plaintext: plaintext)
-            let split = splitIntoChunks(encrypted, chunkSize: effectiveChunk)
-            guard split.count <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
-            if _pendingChunkCount + split.count <= maxPendingChunks {
-                _pendingChunkCount += split.count
-                return (split, true)
+        try withTxWriteLock {
+            guard !plaintext.isEmpty else { throw BleV2AdapterError.emptyPayload }
+            let deadlineMonoMs: UInt64 = waitTimeoutMs > 0 ? Self.saturatingAdd(Self.monotonicNowMs(), waitTimeoutMs) : 0
+            let effectiveChunk = max(20, min(configuredChunkBytes, central.maxWriteValueLength))
+            let rawNeeded = max(1, (plaintext.count + effectiveChunk - 1) / effectiveChunk)
+            guard rawNeeded <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
+            let preCheckNeeded = min(
+                maxPendingChunks,
+                max(1, (plaintext.count + Self.estimatedCipherOverheadBytes + effectiveChunk - 1) / effectiveChunk)
+            )
+            if deadlineMonoMs > 0 {
+                try waitForWriteCapacity(neededChunks: preCheckNeeded, deadlineMonoMs: deadlineMonoMs)
             }
-            if deadlineMonoMs == 0 { throw BleV2AdapterError.queueFull }
-            return (split, false)
-        }
-        if !reserved {
-            try waitForWriteCapacity(neededChunks: chunks.count, deadlineMonoMs: deadlineMonoMs)
-            try withLock {
-                guard _state == .authenticated, _activePeripheralId != nil else { throw BleV2AdapterError.notAuthenticated }
-                guard _pendingChunkCount + chunks.count <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
-                _pendingChunkCount += chunks.count
+            let centralReady = central.canWriteWithoutResponse
+            let (chunks, reserved) = try withLock { () throws -> ([Data], Bool) in
+                if let err = validateTxStateLocked(requireAuthenticated: true) { throw err }
+                if deadlineMonoMs == 0 && !centralReady { throw BleV2AdapterError.queueFull }
+                guard _pendingChunkCount + preCheckNeeded <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
+                let encrypted = try core.bleV2EncryptFrame(plaintext: plaintext)
+                let split = splitIntoChunks(encrypted, chunkSize: effectiveChunk)
+                guard split.count <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
+                if _pendingChunkCount + split.count <= maxPendingChunks {
+                    _pendingChunkCount += split.count
+                    return (split, true)
+                }
+                if deadlineMonoMs == 0 { throw BleV2AdapterError.queueFull }
+                return (split, false)
             }
+            if !reserved {
+                try waitForWriteCapacity(neededChunks: chunks.count, deadlineMonoMs: deadlineMonoMs)
+                try withLock {
+                    if let err = validateTxStateLocked(requireAuthenticated: true) { throw err }
+                    guard _pendingChunkCount + chunks.count <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
+                    _pendingChunkCount += chunks.count
+                }
+            }
+            try writeReservedChunksUnderTxLock(chunks, deadlineMonoMs: deadlineMonoMs, requireAuthenticated: true)
+            return chunks.count
         }
-        try writeReservedChunksUnderTxLock(chunks, deadlineMonoMs: deadlineMonoMs)
-        return chunks.count
     }
 
     private func waitForWriteCapacity(neededChunks: Int, deadlineMonoMs: UInt64) throws {
@@ -155,8 +229,7 @@ extension BleV2Transport {
         while true {
             let centralReady = central.canWriteWithoutResponse
             let check = withLock { () -> Result<Bool, BleV2AdapterError> in
-                if _state == .linkLost { return .failure(.linkLost) }
-                guard _state == .authenticated, _activePeripheralId != nil else { return .failure(.notAuthenticated) }
+                if let err = validateTxStateLocked(requireAuthenticated: true) { return .failure(err) }
                 return .success(_pendingChunkCount + neededChunks <= maxPendingChunks && centralReady)
             }
             switch check {
@@ -171,12 +244,11 @@ extension BleV2Transport {
         }
     }
 
-    private func waitForCentralRetry(sinceEpoch: UInt64, deadlineMonoMs: UInt64) throws {
+    private func waitForCentralRetry(sinceEpoch: UInt64, deadlineMonoMs: UInt64, requireAuthenticated: Bool) throws {
         capacityCondition.lock(); defer { capacityCondition.unlock() }
         let centralReady = central.canWriteWithoutResponse
         let check = withLock { () -> Result<Bool, BleV2AdapterError> in
-            if _state == .linkLost { return .failure(.linkLost) }
-            guard _state == .authenticated, _activePeripheralId != nil else { return .failure(.notAuthenticated) }
+            if let err = validateTxStateLocked(requireAuthenticated: requireAuthenticated) { return .failure(err) }
             return .success(_writeReadyEpoch != sinceEpoch && centralReady)
         }
         switch check {
@@ -187,13 +259,15 @@ extension BleV2Transport {
             guard now < deadlineMonoMs else { throw BleV2AdapterError.queueFull }
             let sliceMs = min(deadlineMonoMs - now, 25)
             _ = capacityCondition.wait(until: Date(timeIntervalSinceNow: Double(sliceMs) / 1_000.0))
-            let postErr = withLock { () -> BleV2AdapterError? in
-                if _state == .linkLost { return .linkLost }
-                guard _state == .authenticated, _activePeripheralId != nil else { return .notAuthenticated }
-                return nil
+            if let postErr = withLock({ validateTxStateLocked(requireAuthenticated: requireAuthenticated) }) {
+                throw postErr
             }
-            if let postErr { throw postErr }
         }
+    }
+
+    private static func saturatingAdd(_ a: UInt64, _ b: UInt64) -> UInt64 {
+        let (sum, overflow) = a.addingReportingOverflow(b)
+        return overflow ? UInt64.max : sum
     }
 
     private func splitIntoChunks(_ payload: Data, chunkSize: Int) -> [Data] {

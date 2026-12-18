@@ -24,11 +24,15 @@ public final class BleV2Transport {
     var _sentChunkCount = 0
     var _pendingChunkCount = 0
     var _writeReadyEpoch: UInt64 = 0
+    var _isTxWriteActive = false
+    var _deferredCapacityNotify = false
+    var _lastWriteError: Error?
     var _onDecryptedUwpFrame: ((Data) -> Void)?
     var _onHandshakeNotify005F: ((Data) -> Void)?
     var _onPeripheralDiscovered: ((UUID, String?, Int) -> Void)?
     var _onReadyForHandshake: ((UUID) -> Void)?
     var _onWriteCapacityAvailable: (() -> Void)?
+    var _onWriteError: ((Error) -> Void)?
 
     func withLock<T>(_ body: () throws -> T) rethrows -> T {
         lock.lock(); defer { lock.unlock() }; return try body()
@@ -82,16 +86,12 @@ public final class BleV2Transport {
             let cb = self.withLock { self._onPeripheralDiscovered }
             cb?(pid, name, rssi)
         }
-        self.central.onDidBecomeReady = { [weak self] pid in
-            guard let self else { return }
-            self.handlePeripheralReady(pid, nowMs: self.nowMsProvider())
-        }
         self.central.onDidReceiveNotify005F = { [weak self] data in
             guard let self else { return }
             _ = try? self.handleIncomingNotify005F(data, nowMs: self.nowMsProvider())
         }
-        self.central.onDidCompleteWrite005E = { [weak self] count, _ in
-            self?.handleWriteCompleted(count: count)
+        self.central.onDidCompleteWrite005E = { [weak self] count, error in
+            self?.handleWriteCompleted(count: count, error: error)
         }
         self.central.onReadyToWrite005E = { [weak self] in
             self?.notifyWriteCapacityUnlocked()
@@ -105,6 +105,7 @@ public final class BleV2Transport {
                 self._activePeripheralId = nil
                 self._matchedCandidateIndex = nil
                 self._pendingChunkCount = 0
+                self._lastWriteError = nil
                 return true
             }
             if matched { self.broadcastCapacityCondition() }
@@ -112,6 +113,10 @@ public final class BleV2Transport {
         self.central.onDidRestorePeripherals = { [weak self] ids in
             guard let self else { return }
             self.restoreConnectedPeripherals(ids, nowMs: self.nowMsProvider())
+        }
+        self.central.onDidBecomeReady = { [weak self] pid in
+            guard let self else { return }
+            self.handlePeripheralReady(pid, nowMs: self.nowMsProvider())
         }
     }
 
@@ -124,6 +129,7 @@ public final class BleV2Transport {
             _state = .connected
             _lastWatchActivityMs = nowMs
             _pendingChunkCount = 0
+            _lastWriteError = nil
         }
     }
 
@@ -134,6 +140,7 @@ public final class BleV2Transport {
             _activePeripheralId = nil
             _matchedCandidateIndex = nil
             _pendingChunkCount = 0
+            _lastWriteError = nil
         }
         do {
             try central.connect(peripheralId: peripheralId)
@@ -154,8 +161,9 @@ public final class BleV2Transport {
         }
         try withLock {
             if central.isConnectionAsync {
-                if _state == .connected && _activePeripheralId == peripheralId {
-                    _lastWatchActivityMs = nowMs
+                if _activePeripheralId == peripheralId,
+                   _state == .connected || _state == .step1Sent || _state == .step2Verified || _state == .authenticated {
+                    _lastWatchActivityMs = max(_lastWatchActivityMs, nowMs)
                     return
                 }
                 guard _state == .connecting && _connectingPeripheralId == peripheralId else {
@@ -171,30 +179,34 @@ public final class BleV2Transport {
             _state = .connected
             _lastWatchActivityMs = nowMs
             _pendingChunkCount = 0
+            _lastWriteError = nil
         }
     }
 
     public func startHandshake(phoneNonce16: Data, nowMs: UInt64) throws -> Data {
-        txWriteLock.lock(); defer { txWriteLock.unlock() }
-        let maxWriteLen = central.maxWriteValueLength
-        let (step1, chunks): (Data, [Data]) = try withLock {
-            guard _activePeripheralId != nil,
-                  _state != .disconnected, _state != .connecting,
-                  _state != .linkLost, _state != .yieldedToCompanion else {
-                throw BleV2AdapterError.notConnected
+        try withTxWriteLock {
+            let maxWriteLen = central.maxWriteValueLength
+            let (pid, step1, chunks): (UUID, Data, [Data]) = try withLock {
+                guard let pid = _activePeripheralId,
+                      _state != .disconnected, _state != .connecting,
+                      _state != .linkLost, _state != .yieldedToCompanion else {
+                    throw BleV2AdapterError.notConnected
+                }
+                guard phoneNonce16.count == 16 else { throw BleV2AdapterError.invalidNonceLength }
+                let payload = try core.bleV2StartAuth(phoneNonce16: phoneNonce16)
+                return (pid, payload, try reserveChunksLocked(for: payload, maxWriteLength: maxWriteLen))
             }
-            guard phoneNonce16.count == 16 else { throw BleV2AdapterError.invalidNonceLength }
-            let payload = try core.bleV2StartAuth(phoneNonce16: phoneNonce16)
-            return (payload, try reserveChunksLocked(for: payload, maxWriteLength: maxWriteLen))
-        }
-        try writeReservedChunksUnderTxLock(chunks, deadlineMonoMs: 0)
-        return try withLock {
-            guard _activePeripheralId != nil, _state != .disconnected, _state != .yieldedToCompanion else {
-                throw BleV2AdapterError.notConnected
+            try writeReservedChunksUnderTxLock(chunks, deadlineMonoMs: 0, requireAuthenticated: false)
+            return try withLock {
+                guard _activePeripheralId == pid,
+                      _state != .disconnected, _state != .connecting,
+                      _state != .linkLost, _state != .yieldedToCompanion else {
+                    throw BleV2AdapterError.notConnected
+                }
+                _state = .step1Sent
+                _lastWatchActivityMs = nowMs
+                return step1
             }
-            _state = .step1Sent
-            _lastWatchActivityMs = nowMs
-            return step1
         }
     }
 
@@ -223,26 +235,27 @@ public final class BleV2Transport {
         phoneName: String,
         nowMs: UInt64
     ) throws -> Data {
-        txWriteLock.lock(); defer { txWriteLock.unlock() }
-        let maxWriteLen = central.maxWriteValueLength
-        let (step3, chunks): (Data, [Data]) = try withLock {
-            guard _state == .step2Verified else { throw BleV2AdapterError.notAuthenticated }
-            guard leastPrivilegeCapability != 0, ~leastPrivilegeCapability != 0 else {
-                throw BleV2AdapterError.invalidCapabilityMask
+        try withTxWriteLock {
+            let maxWriteLen = central.maxWriteValueLength
+            let (pid, step3, chunks): (UUID, Data, [Data]) = try withLock {
+                guard let pid = _activePeripheralId, _state == .step2Verified else { throw BleV2AdapterError.notAuthenticated }
+                guard leastPrivilegeCapability != 0, ~leastPrivilegeCapability != 0 else {
+                    throw BleV2AdapterError.invalidCapabilityMask
+                }
+                let trimmed = phoneName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { throw BleV2AdapterError.emptyPhoneName }
+                let payload = try core.bleV2BuildStep3(leastPrivilegeCapability: leastPrivilegeCapability, phoneName: trimmed)
+                return (pid, payload, try reserveChunksLocked(for: payload, maxWriteLength: maxWriteLen))
             }
-            let trimmed = phoneName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { throw BleV2AdapterError.emptyPhoneName }
-            let payload = try core.bleV2BuildStep3(leastPrivilegeCapability: leastPrivilegeCapability, phoneName: trimmed)
-            return (payload, try reserveChunksLocked(for: payload, maxWriteLength: maxWriteLen))
-        }
-        try writeReservedChunksUnderTxLock(chunks, deadlineMonoMs: 0)
-        return try withLock {
-            guard _activePeripheralId != nil, _state == .step2Verified else {
-                throw BleV2AdapterError.notAuthenticated
+            try writeReservedChunksUnderTxLock(chunks, deadlineMonoMs: 0, requireAuthenticated: false)
+            return try withLock {
+                guard _activePeripheralId == pid, _state == .step2Verified else {
+                    throw BleV2AdapterError.notAuthenticated
+                }
+                _state = .authenticated
+                _lastWatchActivityMs = nowMs
+                return step3
             }
-            _state = .authenticated
-            _lastWatchActivityMs = nowMs
-            return step3
         }
     }
 
@@ -252,7 +265,7 @@ public final class BleV2Transport {
             guard let pid = _activePeripheralId, _state != .yieldedToCompanion,
                   core.bleV2ShouldYieldIdle(nowMs: nowMs) else { return nil }
             _connectingPeripheralId = nil; _activePeripheralId = nil; _matchedCandidateIndex = nil
-            _pendingChunkCount = 0; _state = .yieldedToCompanion; _yieldCount += 1
+            _pendingChunkCount = 0; _lastWriteError = nil; _state = .yieldedToCompanion; _yieldCount += 1
             return pid
         }
         guard let pid = yieldTarget else { return false }
@@ -265,7 +278,7 @@ public final class BleV2Transport {
         let yieldTarget: UUID? = withLock {
             guard let pid = _activePeripheralId ?? _connectingPeripheralId else { return nil }
             _connectingPeripheralId = nil; _activePeripheralId = nil; _matchedCandidateIndex = nil
-            _pendingChunkCount = 0; _state = .yieldedToCompanion; _yieldCount += 1
+            _pendingChunkCount = 0; _lastWriteError = nil; _state = .yieldedToCompanion; _yieldCount += 1
             return pid
         }
         broadcastCapacityCondition()

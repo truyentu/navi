@@ -6,15 +6,9 @@ import UniformTypeIdentifiers
 #endif
 
 public enum MiFitnessSqliteError: Error, Equatable, Sendable {
-    case missingManifestSqlite
-    case missingWalCompanion
-    case missingShmCompanion
-    case invalidSqliteHeader
-    case securityScopeDenied
-    case copyFailed
-    case sqliteOpenFailed
-    case authKeyMasked
-    case noCandidateKeysFound
+    case missingManifestSqlite, missingWalCompanion, missingShmCompanion
+    case invalidSqliteHeader, securityScopeDenied, copyFailed
+    case sqliteOpenFailed, authKeyMasked, noCandidateKeysFound
 }
 
 public struct SynchronizedSqliteBundle: Equatable, Sendable {
@@ -137,12 +131,9 @@ public final class MiFitnessSqlitePicker {
         defer { sqlite3_close(db) }
 
         let tables = try fetchUserTableNames(db: db)
-        var authCandidates: [Data] = []
-        var structuredCandidates: [Data] = []
-        var fallbackCandidates: [Data] = []
-        var seen = Set<Data>()
-        var sawMaskedInAuthColumn = false
-        var sawMaskedInStructuredColumn = false
+        var authCandidates: [Data] = [], structuredCandidates: [Data] = [], fallbackCandidates: [Data] = []
+        var seenAuth = Set<Data>(), seenStructured = Set<Data>(), seenFallback = Set<Data>()
+        var sawMaskedInAuthColumn = false, sawMaskedInStructuredColumn = false
 
         for table in tables {
             let escaped = table.replacingOccurrences(of: "\"", with: "\"\"")
@@ -168,7 +159,7 @@ public final class MiFitnessSqlitePicker {
                     if colType == SQLITE_BLOB, kind.isAuth, sqlite3_column_bytes(stmt, idx) == 16,
                        let blobPtr = sqlite3_column_blob(stmt, idx) {
                         let keyData = Data(bytes: blobPtr, count: 16)
-                        if seen.insert(keyData).inserted { authCandidates.append(keyData) }
+                        if seenAuth.insert(keyData).inserted { authCandidates.append(keyData) }
                         continue
                     }
                     guard colType == SQLITE_TEXT, let cText = sqlite3_column_text(stmt, idx) else { continue }
@@ -176,12 +167,12 @@ public final class MiFitnessSqlitePicker {
                     if isMaskedAuthValue(value, isAuthColumn: kind.isAuth, isStructuredColumn: kind.isStructured) {
                         if kind.isAuth { sawMaskedInAuthColumn = true } else { sawMaskedInStructuredColumn = true }
                     }
-                    for keyData in extractHex16Keys(from: value) where seen.insert(keyData).inserted {
+                    for keyData in extractHex16Keys(from: value) {
                         if kind.isAuth {
-                            authCandidates.append(keyData)
+                            if seenAuth.insert(keyData).inserted { authCandidates.append(keyData) }
                         } else if kind.isStructured {
-                            structuredCandidates.append(keyData)
-                        } else {
+                            if seenStructured.insert(keyData).inserted { structuredCandidates.append(keyData) }
+                        } else if seenFallback.insert(keyData).inserted {
                             fallbackCandidates.append(keyData)
                         }
                     }
@@ -191,9 +182,14 @@ public final class MiFitnessSqlitePicker {
             guard rc == SQLITE_DONE else { throw MiFitnessSqliteError.sqliteOpenFailed }
         }
 
-        if !authCandidates.isEmpty { return authCandidates + structuredCandidates + fallbackCandidates }
+        func mergeUnique(_ lists: [[Data]]) -> [Data] {
+            var out: [Data] = [], emitted = Set<Data>()
+            for list in lists { for k in list where emitted.insert(k).inserted { out.append(k) } }
+            return out
+        }
+        if !authCandidates.isEmpty { return mergeUnique([authCandidates, structuredCandidates, fallbackCandidates]) }
         if sawMaskedInAuthColumn { throw MiFitnessSqliteError.authKeyMasked }
-        if !structuredCandidates.isEmpty { return structuredCandidates + fallbackCandidates }
+        if !structuredCandidates.isEmpty { return mergeUnique([structuredCandidates, fallbackCandidates]) }
         if sawMaskedInStructuredColumn { throw MiFitnessSqliteError.authKeyMasked }
         if !fallbackCandidates.isEmpty { return fallbackCandidates }
         throw MiFitnessSqliteError.noCandidateKeysFound
