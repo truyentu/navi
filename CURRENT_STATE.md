@@ -5,11 +5,11 @@
 ## 1. Tóm tắt Vị trí Hiện tại
 | Thuộc tính | Giá trị hiện tại |
 | :--- | :--- |
-| **Cột mốc hiện hành** | **`M1 / Wave 1` ACTIVE (`M0` đóng tại `contracts-v1.0.0`, `M1-G1.1` PASS & đóng `D-006`)** → 5 worker `AG-1..AG-5` triển khai Wave 1 song song; `AG-0` tiếp nhận `CR` & chờ merge DAG |
+| **Cột mốc hiện hành** | **`M1 / Wave 1` ACTIVE (`CR-AG5-001` đóng @ `d6dedef`, `ADR-006` chốt giữ đóng băng `contracts-v1.0.0`)** → Chủ dự án đã duyệt checkpoint **`R3`** cho `M1-B1`, `M1-C1`, `M1-C2`, `M1-W1`; 5 worker chạy nốt unit Wave 1 trước khi mở hàng đợi merge DAG (`0/5` lane sẵn sàng merge) |
 | **Đặc tả gốc đã duyệt** | [docs/design-spec-v1.md](docs/design-spec-v1.md) (`v1.2`, `452` dòng — đã đồng bộ 4 Anchor Models) |
-| **Trạng thái Git & Worktree** | Nhánh `main`, tag **`contracts-v1.0.0` (`f7acb7e`)**; đã khởi tạo 5 worktree `../wt-{backend,core,ios,android,watches}` trên `lane/*` kèm seed `shared_status/LANE_*.md` (`8/100L`), `5/5` PASS `gate_local --strict` (`9/9`) |
-| **Trạng thái `contracts/`** | **FROZEN (`contracts-v1.0.0`):** `contracts/CONTRACTS_SHA256.txt` (`23` files, commit `d3a3093`) đã niêm phong kép trong `.audit/protected_checksums.sha256` |
-| **Trạng thái `gate_local`** | **ACTIVE & SEALED:** `gate_local.py --strict --lane=AG-0` PASS (`9/9`), `111/111` pytest PASS, CI `ubuntu-latest` (`50296321894`) & `macos-15` (`50296321908`) PASS |
+| **Trạng thái Git & Worktree** | Nhánh `main` (`d6dedef` + `ADR-006`), tag **`contracts-v1.0.0` (`f7acb7e`)**; 5 nhánh `origin/lane/*` đều xanh `ci-gates` (`0` vi phạm Write Scope, `0` PR mở); `lane/watches-v1` đã ff lên `d6dedef`, 4 nhánh còn lại sẽ rebase khi mở PR Wave 1 |
+| **Trạng thái `contracts/`** | **FROZEN (`contracts-v1.0.0` suốt Wave 1 theo [ADR-006](docs/decisions/ADR-006-wave1-contracts-freeze-and-v101-cr-deferral.md)):** `contracts/CONTRACTS_SHA256.txt` (`23` files, `d3a3093`) nguyên vẹn trong `.audit/protected_checksums.sha256`; `CR-B1-01/02` gom sang `v1.0.1` (`D-009`) |
+| **Trạng thái `gate_local`** | **ACTIVE & SEALED (`d6dedef`):** `gate_local.py --strict --lane=AG-0` PASS (`9/9`), CI `ubuntu-latest` (`50314337114`) & `macos-15` (`50296321908`) PASS; `ios-build` `50315415076` (`lane/mobile-ios @ 3f79cdb`) job Rust PASS, job Swift đang `queued` |
 | **Kế hoạch Sóng Kế tiếp** | **`M1 / Wave 1–2` READY:** [docs/roadmap/M1_v1_anchors/PLAN.md](docs/roadmap/M1_v1_anchors/PLAN.md) + `TASKS.md` + `ACCEPTANCE.md` & 5 [docs/lanes/LANE_*.md](docs/lanes/LANE_BACKEND.md) đã điền đủ task Wave 1 |
 | **Chiến lược 4 Anchor Model** | **Đợt 1 (`v1.0`):** `Band 9` + `Band 9 Pro` (Xiaomi) & `Watch Fit 5` (Huawei) • **Đợt 2 (`v1.1`):** `Bip 6` (Amazfit) & `Forerunner 165` (Garmin) |
 
@@ -22,11 +22,12 @@
 - [x] **Unit `M0-U4` (`R2` PASS — `2b6ec64`):** Dựng đủ 3 bộ `sim-mock/` (`navi-mock-phone/mock_phone.py`, `navi-mock-core/{SwiftStub,KotlinStub}`, `navi-mock-api/server.py` 9/9 endpoint + `200/442/429/503/401`) và 5 bộ `tests/golden-traces/trace_01..05.jsonl` + `watch_sim.py` + `replay_runner.py` (`30/30` PASS trên 6 profile mẫu), `101/101` pytest + `gate_local --strict` (`9/9`) + R2 reviewers PASS.
 - [x] **Unit `M0-U5` (`R2` PASS — `f7acb7e` + `contracts-v1.0.0`):** `scripts/setup_worktrees.ps1` (`118/120L`) + `tests/governance/test_setup_worktrees.py` (`5/5`), kế hoạch `M1` ([docs/roadmap/M1_v1_anchors/](docs/roadmap/M1_v1_anchors/PLAN.md)), 5 `docs/lanes/LANE_*.md`, [docs/plans/m0-wave0-checkpoint.md](docs/plans/m0-wave0-checkpoint.md), gắn tag `contracts-v1.0.0` & tạo 5 worktree thật (`G0-1..G0-6` PASS 100%).
 - [x] **Unit `M1-G1.1` (`R2` PASS — `dc5fa48`, đóng `D-006`):** Tạo `.github/workflows/ios-build.yml` (`macos-15`) & `tests/governance/test_ios_build_workflow.py` (`5/5`, tổng `111/111` pytest); Run `50296321908` (`macos-15`: `Xcode 16.4`, `Swift 6.1.2`, `SwiftStub` `arm64-apple-ios17.0-simulator` + `rust-ios-xcframework`) PASS `2/2` job & chuyển `D-006` sang [DEBT_CLOSED.md](docs/history/DEBT_CLOSED.md).
+- [x] **Wave 1 Governance & R3 Checkpoint (`d6dedef` + [ADR-006](docs/decisions/ADR-006-wave1-contracts-freeze-and-v101-cr-deferral.md)):** Đóng `CR-AG5-001` (`gate_watch_safety.py`, Run `50314337114` PASS); chủ dự án duyệt checkpoint `R3` cho `M1-B1` (`d32a2e0`), `M1-C1`/`M1-C2` (`f31d41d`), `M1-W1` (`b0af34c`); giữ đóng băng `contracts-v1.0.0` suốt Wave 1 (`CR-B1-01/02` → `D-009`, bẫy tích hợp Wave 2 → `D-010`).
 
 ## 3. Việc Kế tiếp (`M1 / Wave 1` — 6-Lane Song song)
-1. **`AG-1..AG-5` (5 worktree song song):** Khởi chạy Wave 1 (`M1-B1..B3`, `M1-C1..C4`, `M1-I1..I3`, `M1-A1..A3`, `M1-W1..W3`) theo quy chế `AGENTS.md` → `docs/lanes/LANE_<X>.md` → `contracts/`.
-2. **`AG-0` (`main`):** Theo dõi `CR` hợp đồng, merge PR Wave 1 đúng thứ tự DAG (`backend → core-rust → watches-v1 → mobile-ios & mobile-android`) và nối bước đóng gói `NaviCore.xcframework` thật vào `ios-build.yml` ở Wave 2 (`M1-G1.2`/`M1-G1.3`).
+1. **`AG-1..AG-5` (5 worktree song song):** Hoàn tất nốt các unit Wave 1 còn lại (`AG-1`: `M1-B2..B3` đã mở khóa; `AG-2`: `M1-C3..C4`; `AG-5`: `M1-W2..W3`; `AG-3`: chốt `M1-I2` + `M1-I3`; `AG-4`: `M1-A2..A3`) và tuân thủ quy ước [ADR-006](docs/decisions/ADR-006-wave1-contracts-freeze-and-v101-cr-deferral.md).
+2. **`AG-0` (`main`):** Theo dõi `ios-build` (`50315415076`), tiếp nhận `CR` mới, mở hàng đợi merge DAG Wave 1 (`backend → core-rust → watches-v1 → mobile-ios & mobile-android`) khi đủ tiêu chí `M1-G1.2`, và chuẩn bị đợt `contracts-v1.0.1` (`D-009`) + nối `NaviCore.xcframework` thật (`M1-G1.3`).
 
 ## 4. Điểm Nghẽn / Rủi ro Phần cứng Đang Theo dõi
-- Xem 7 mục đang mở tại [DEBT.md](DEBT.md) (`D-001`..`D-005`, `D-007`, `D-008`) — gồm 4 cổng xác minh thực máy `PoC-H1..H4`, `M2` ETL (`D-007`/`D-008`), và `D-005` (`M4`); **`D-006` đã đóng** tại [DEBT_CLOSED.md](docs/history/DEBT_CLOSED.md).
+- Xem 9 mục đang mở tại [DEBT.md](DEBT.md) (`D-001`..`D-005`, `D-007`..`D-010`) — gồm 4 cổng xác minh thực máy `PoC-H1..H4`, `M2` ETL (`D-007`/`D-008`), đợt `contracts-v1.0.1` (`D-009`), 2 điểm tích hợp `M1-G1.3` (`D-010`), và `D-005` (`M4`); **`D-006` đã đóng** tại [DEBT_CLOSED.md](docs/history/DEBT_CLOSED.md).
 - **Luật cắt bớt:** Khi đóng `M0` và mở `M1`, đẩy mục hoàn thành cũ sang [docs/history/SP_LOG.md](docs/history/SP_LOG.md) để luôn giữ file này `≤ 150 dòng`.

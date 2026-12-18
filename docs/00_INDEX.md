@@ -35,6 +35,7 @@
   - [ADR-003](decisions/ADR-003-uwp-nav-v1-and-cleanroom-license-firewall.md) — Giao thức `UWP-NAV v1` (`0x01–0x06`) & Tường lửa Bản quyền Clean-Room
   - [ADR-004](decisions/ADR-004-four-anchor-models-and-single-codebase-watches.md) — Chiến lược 4 Anchor Model & Single-Codebase `watches/` (`shared/` + `targets/`)
   - [ADR-005](decisions/ADR-005-six-lane-worktree-and-store-billing-compliance.md) — Vận hành 6-Lane Parallel Worktree, 4 Isolation Gates & Tuân thủ Thanh toán Store
+  - [ADR-006](decisions/ADR-006-wave1-contracts-freeze-and-v101-cr-deferral.md) — Giữ Đóng băng `contracts-v1.0.0` Suốt Wave 1, Gom `CR-B1-01/02` Sang `v1.0.1` & R3 Checkpoint Sign-Off
 
 ## 4. Lộ trình, Lane Briefs & Kế hoạch Thực thi (`Rolling-Wave`)
 - **Bản đồ tổng thể:** [MASTER_ROADMAP.md](roadmap/MASTER_ROADMAP.md) (`M0 → M4`, điều kiện chuyển mốc)
