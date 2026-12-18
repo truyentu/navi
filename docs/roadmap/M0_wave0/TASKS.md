@@ -1,6 +1,6 @@
 # M0 (Wave 0) — Danh sách Tác vụ Chi tiết (`TASKS.md`)
 
-**Trạng thái:** `[CURRENT]` • **Cập nhật:** 18/12/2026 • **Người thực thi:** Duy nhất `AG-0` (tuần tự) • **Quy tắc:** Chỉ đánh dấu `[x]` sau khi chạy lệnh kiểm chứng PASS thật sự.
+**Trạng thái:** `[CLOSED — M0 COMPLETE]` • **Cập nhật:** 18/12/2026 • **Người thực thi:** Duy nhất `AG-0` (tuần tự) • **Quy tắc:** Chỉ đánh dấu `[x]` sau khi chạy lệnh kiểm chứng PASS thật sự.
 
 ---
 
@@ -45,4 +45,4 @@
 - [x] **U5.1 — Viết `scripts/setup_worktrees.ps1` (`118/120L`):** Hỗ trợ `-DryRun`, kiểm repo root + nhánh `main` sạch + tag `contracts-v1.0.0` + chống đè thư mục/nhánh/stale worktree/D-F ref trước khi chạy `git worktree add ../wt-<lane> -b lane/<x> contracts-v1.0.0`, seed 5 file `shared_status/LANE_*.md` (`8/100L`, UTF-8 LF) + bộ test `tests/governance/test_setup_worktrees.py` (`5/5` PASS).
 - [x] **U5.2 — Chạy DryRun & kiểm tra toàn bộ Gate:** Chạy `pwsh -NoProfile -File scripts/setup_worktrees.ps1 -DryRun`, `python -m pytest tests/ -v`, `python tests/golden-traces/replay_runner.py --all` và `python scripts/gate_local.py --strict --lane=AG-0` PASS (`9/9`).
 - [x] **U5.3 — Lập Kế hoạch Chi tiết `M1 / Wave 1` & Cập nhật 5 Lane Briefs:** Tạo `docs/roadmap/M1_v1_anchors/{PLAN.md,TASKS.md,ACCEPTANCE.md}` (mỗi file `≤ 250L`) căn cứ đúng `contracts-v1.0.0`, điền danh sách Task Wave 1 vào 5 file `docs/lanes/LANE_*.md` (`≤ 120L`), cập nhật `CURRENT_STATE.md` (`≤ 150L`), `docs/00_INDEX.md` và ghi `docs/plans/m0-wave0-checkpoint.md`.
-- [ ] **U5.4 — Đóng Mốc `M0` & Gắn Tag (Chờ Chủ dự án duyệt):** Commit `M0-U5` → `git tag -a contracts-v1.0.0 -m "Freeze contracts v1.0.0 and close M0 Wave 0"` → chạy `pwsh -NoProfile -File scripts/setup_worktrees.ps1` sinh 5 worktree `../wt-{backend,core,ios,android,watches}` → `git push origin main contracts-v1.0.0` mở khóa 5–6 Antigravity!
+- [x] **U5.4 — Đóng Mốc `M0` & Gắn Tag (Đã duyệt & Hoàn tất):** Commit `M0-U5` (`f7acb7e`) → gắn annotated tag `contracts-v1.0.0` (`f7acb7e`) → chạy `pwsh -NoProfile -File scripts/setup_worktrees.ps1` sinh 5 worktree `../wt-{backend,core,ios,android,watches}` + seed 5 `shared_status/LANE_*.md` (`8/100L`) → xác nhận `gate_local --strict --lane=AG-1..AG-5` PASS `9/9` trên cả 5 worktree.
