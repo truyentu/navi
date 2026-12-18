@@ -188,9 +188,8 @@ public final class MiFitnessSqlitePicker {
             return out
         }
         if !authCandidates.isEmpty { return mergeUnique([authCandidates, structuredCandidates, fallbackCandidates]) }
-        if sawMaskedInAuthColumn { throw MiFitnessSqliteError.authKeyMasked }
+        if sawMaskedInAuthColumn || sawMaskedInStructuredColumn { throw MiFitnessSqliteError.authKeyMasked }
         if !structuredCandidates.isEmpty { return mergeUnique([structuredCandidates, fallbackCandidates]) }
-        if sawMaskedInStructuredColumn { throw MiFitnessSqliteError.authKeyMasked }
         if !fallbackCandidates.isEmpty { return fallbackCandidates }
         throw MiFitnessSqliteError.noCandidateKeysFound
     }
@@ -247,7 +246,7 @@ public final class MiFitnessSqlitePicker {
 
     private func fetchUserTableNames(db: OpaquePointer) throws -> [String] {
         var stmt: OpaquePointer?
-        let sql = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';"
+        let sql = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND UPPER(COALESCE(sql, '')) NOT LIKE 'CREATE VIRTUAL TABLE%';"
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
             throw MiFitnessSqliteError.sqliteOpenFailed
         }

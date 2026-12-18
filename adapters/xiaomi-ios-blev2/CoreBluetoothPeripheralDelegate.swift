@@ -104,13 +104,98 @@ extension LiveCoreBluetoothCentralClient: CBPeripheralDelegate {
         cb?(data)
     }
 
-    internal func applyRestoredConnectionStates(_ entries: [(id: UUID, isConnected: Bool)]) -> [UUID] {
-        let connectedIds = entries.filter(\.isConnected).map(\.id)
+    internal struct CentralStateAction {
+        let discoverPeripheral: CBPeripheral?
+        let discoverPeripheralId: UUID?
+        let notifyTargets: [(CBPeripheral, CBCharacteristic)]
+        let shouldScan: Bool
+        let droppedId: UUID?
+        let disconnectCb: ((UUID, Error?) -> Void)?
+    }
+
+    internal struct WillRestorePlan {
+        let connectedIds: [UUID]
+        let discoverPeripheral: CBPeripheral?
+        let discoverPeripheralId: UUID?
+        let notifyTargets: [(CBPeripheral, CBCharacteristic)]
+        let restoreCb: (([UUID]) -> Void)?
+    }
+
+    internal var hasPendingRestoreDiscovery: Bool { lock.lock(); defer { lock.unlock() }; return pendingRestoreDiscoveryId != nil }
+    internal var pendingRestoreDiscoveryTargetId: UUID? { lock.lock(); defer { lock.unlock() }; return pendingRestoreDiscoveryId }
+
+    internal func handleCentralStateUpdate(_ state: CBManagerState) -> CentralStateAction {
         lock.lock()
+        switch state {
+        case .unknown:
+            lock.unlock()
+            return CentralStateAction(discoverPeripheral: nil, discoverPeripheralId: nil, notifyTargets: [], shouldScan: false, droppedId: nil, disconnectCb: nil)
+        case .poweredOn:
+            let shouldScan = pendingScanOnPowerOn
+            pendingScanOnPowerOn = false
+            let restoreTarget = pendingRestoreDiscovery
+            let restoreId = pendingRestoreDiscoveryId
+            let notifyTargets = pendingRestoreNotifyTargets
+            pendingRestoreDiscovery = nil
+            pendingRestoreDiscoveryId = nil
+            pendingRestoreNotifyTargets.removeAll()
+            lock.unlock()
+            return CentralStateAction(
+                discoverPeripheral: restoreTarget, discoverPeripheralId: restoreId,
+                notifyTargets: notifyTargets, shouldScan: shouldScan, droppedId: nil, disconnectCb: nil
+            )
+        case .poweredOff, .unauthorized, .unsupported, .resetting:
+            let droppedId = activePeripheral?.identifier ?? restoredPeripheralId ?? connectingPeripheralId
+            clearActivePeripheralLocked()
+            let cb = _onDidDisconnect
+            lock.unlock()
+            return CentralStateAction(discoverPeripheral: nil, discoverPeripheralId: nil, notifyTargets: [], shouldScan: false, droppedId: droppedId, disconnectCb: cb)
+        @unknown default:
+            lock.unlock()
+            return CentralStateAction(discoverPeripheral: nil, discoverPeripheralId: nil, notifyTargets: [], shouldScan: false, droppedId: nil, disconnectCb: nil)
+        }
+    }
+
+    internal func handleWillRestoreState(connectedIds: [UUID], primary: CBPeripheral?, centralState: CBManagerState) -> WillRestorePlan {
+        let isPoweredOn = (centralState == .poweredOn)
+        var immediateNotify: [(CBPeripheral, CBCharacteristic)] = []
+        var immediateDiscover: CBPeripheral?
+        var immediateDiscoverId: UUID?
+        lock.lock()
+        if let primaryId = connectedIds.first {
+            clearActivePeripheralLocked()
+            activePeripheral = primary
+            restoredPeripheralId = primaryId
+            let targets = primary.map { bindExistingCharacteristicsLocked(on: $0) } ?? []
+            if isPoweredOn {
+                immediateNotify = targets
+                immediateDiscover = primary
+                immediateDiscoverId = primaryId
+            } else {
+                pendingRestoreDiscovery = primary
+                pendingRestoreDiscoveryId = primaryId
+                pendingRestoreNotifyTargets = targets
+            }
+        }
         let cb = recordRestoredConnectedIdsLocked(connectedIds)
         lock.unlock()
-        if !connectedIds.isEmpty { cb?(connectedIds) }
+        return WillRestorePlan(
+            connectedIds: connectedIds, discoverPeripheral: immediateDiscover,
+            discoverPeripheralId: immediateDiscoverId, notifyTargets: immediateNotify, restoreCb: cb
+        )
+    }
+
+    internal func applyRestoredConnectionStates(_ entries: [(id: UUID, isConnected: Bool)], centralState: CBManagerState = .unknown) -> [UUID] {
+        let connectedIds = entries.filter(\.isConnected).map(\.id)
+        let plan = handleWillRestoreState(connectedIds: connectedIds, primary: nil, centralState: centralState)
+        if !plan.connectedIds.isEmpty { plan.restoreCb?(plan.connectedIds) }
         return connectedIds
+    }
+
+    internal func simulateCentralStateUpdateForTesting(_ state: CBManagerState) -> (discoverPeripheralId: UUID?, shouldScan: Bool, droppedId: UUID?) {
+        let action = handleCentralStateUpdate(state)
+        if let droppedId = action.droppedId { action.disconnectCb?(droppedId, nil) }
+        return (action.discoverPeripheralId, action.shouldScan, action.droppedId)
     }
 
     internal func bufferReadyPeripheralForTesting(_ pid: UUID) {
@@ -133,7 +218,7 @@ extension LiveCoreBluetoothCentralClient: CBPeripheralDelegate {
 
     func handleTerminalDisconnect(peripheralId: UUID, error: Error?) {
         lock.lock()
-        if activePeripheral?.identifier == peripheralId || connectingPeripheralId == peripheralId {
+        if activePeripheral?.identifier == peripheralId || restoredPeripheralId == peripheralId || connectingPeripheralId == peripheralId {
             clearActivePeripheralLocked()
         }
         let cb = _onDidDisconnect
@@ -144,6 +229,10 @@ extension LiveCoreBluetoothCentralClient: CBPeripheralDelegate {
     func clearActivePeripheralLocked() {
         connectingPeripheralId = nil
         activePeripheral = nil
+        restoredPeripheralId = nil
+        pendingRestoreDiscovery = nil
+        pendingRestoreDiscoveryId = nil
+        pendingRestoreNotifyTargets.removeAll()
         txChar005E = nil
         rxChar005F = nil
         readyNotifiedPeripheralId = nil

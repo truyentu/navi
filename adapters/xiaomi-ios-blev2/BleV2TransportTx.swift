@@ -107,8 +107,11 @@ extension BleV2Transport {
             _pendingChunkCount = max(0, _pendingChunkCount - max(0, count))
             _writeReadyEpoch &+= 1
             if let error {
-                _lastWriteError = error
-                if _isTxWriteActive { _deferredWriteError = error; _deferredCapacityNotify = false; return (nil, nil) }
+                if _state == .authenticated { _state = .linkLost }
+                if _isTxWriteActive {
+                    _lastWriteError = error; _deferredWriteError = error; _deferredCapacityNotify = false
+                    return (nil, nil)
+                }
                 return (nil, _onWriteError)
             }
             if _isTxWriteActive { _deferredCapacityNotify = true; return (nil, nil) }
@@ -128,11 +131,7 @@ extension BleV2Transport {
         cb?()
     }
 
-    func broadcastCapacityCondition() {
-        capacityCondition.lock()
-        capacityCondition.broadcast()
-        capacityCondition.unlock()
-    }
+    func broadcastCapacityCondition() { capacityCondition.lock(); capacityCondition.broadcast(); capacityCondition.unlock() }
 
     func reserveChunksLocked(for payload: Data, maxWriteLength: Int) throws -> [Data] {
         let effectiveChunk = max(20, min(configuredChunkBytes, maxWriteLength))
@@ -195,38 +194,43 @@ extension BleV2Transport {
             let effectiveChunk = max(20, min(configuredChunkBytes, central.maxWriteValueLength))
             let rawNeeded = max(1, (plaintext.count + effectiveChunk - 1) / effectiveChunk)
             guard rawNeeded <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
-            let preCheckNeeded = min(
-                maxPendingChunks,
-                max(1, (plaintext.count + Self.estimatedCipherOverheadBytes + effectiveChunk - 1) / effectiveChunk)
-            )
-            if deadlineMonoMs > 0 {
-                try waitForWriteCapacity(neededChunks: preCheckNeeded, deadlineMonoMs: deadlineMonoMs)
-            }
+            let preCheckNeeded = min(maxPendingChunks, max(1, (plaintext.count + Self.estimatedCipherOverheadBytes + effectiveChunk - 1) / effectiveChunk))
+            if deadlineMonoMs > 0 { try waitForWriteCapacity(neededChunks: preCheckNeeded, deadlineMonoMs: deadlineMonoMs) }
             let centralReady = central.canWriteWithoutResponse
-            let (chunks, reserved) = try withLock { () throws -> ([Data], Bool) in
-                if let err = validateTxStateLocked(requireAuthenticated: true) { throw err }
-                if deadlineMonoMs == 0 && !centralReady { throw BleV2AdapterError.queueFull }
-                guard _pendingChunkCount + preCheckNeeded <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
-                let encrypted = try core.bleV2EncryptFrame(plaintext: plaintext)
-                let split = splitIntoChunks(encrypted, chunkSize: effectiveChunk)
-                guard split.count <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
-                if _pendingChunkCount + split.count <= maxPendingChunks {
-                    _pendingChunkCount += split.count
-                    return (split, true)
-                }
-                if deadlineMonoMs == 0 { throw BleV2AdapterError.queueFull }
-                return (split, false)
-            }
-            if !reserved {
-                try waitForWriteCapacity(neededChunks: chunks.count, deadlineMonoMs: deadlineMonoMs)
-                try withLock {
+            var didEncrypt = false
+            do {
+                let (chunks, reserved) = try withLock { () throws -> ([Data], Bool) in
                     if let err = validateTxStateLocked(requireAuthenticated: true) { throw err }
-                    guard _pendingChunkCount + chunks.count <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
-                    _pendingChunkCount += chunks.count
+                    if deadlineMonoMs == 0 && !centralReady { throw BleV2AdapterError.queueFull }
+                    guard _pendingChunkCount + preCheckNeeded <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
+                    let encrypted = try core.bleV2EncryptFrame(plaintext: plaintext)
+                    didEncrypt = true
+                    let split = splitIntoChunks(encrypted, chunkSize: effectiveChunk)
+                    guard split.count <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
+                    if _pendingChunkCount + split.count <= maxPendingChunks {
+                        _pendingChunkCount += split.count
+                        return (split, true)
+                    }
+                    if deadlineMonoMs == 0 { throw BleV2AdapterError.queueFull }
+                    return (split, false)
                 }
+                if !reserved {
+                    try waitForWriteCapacity(neededChunks: chunks.count, deadlineMonoMs: deadlineMonoMs)
+                    try withLock {
+                        if let err = validateTxStateLocked(requireAuthenticated: true) { throw err }
+                        guard _pendingChunkCount + chunks.count <= maxPendingChunks else { throw BleV2AdapterError.queueFull }
+                        _pendingChunkCount += chunks.count
+                    }
+                }
+                try writeReservedChunksUnderTxLock(chunks, deadlineMonoMs: deadlineMonoMs, requireAuthenticated: true)
+                return chunks.count
+            } catch {
+                if didEncrypt {
+                    let lost = withLock { () -> Bool in guard _state == .authenticated else { return false }; _state = .linkLost; return true }
+                    if lost { broadcastCapacityCondition() }
+                }
+                throw error
             }
-            try writeReservedChunksUnderTxLock(chunks, deadlineMonoMs: deadlineMonoMs, requireAuthenticated: true)
-            return chunks.count
         }
     }
 
@@ -276,10 +280,7 @@ extension BleV2Transport {
         }
     }
 
-    private static func saturatingAdd(_ a: UInt64, _ b: UInt64) -> UInt64 {
-        let (sum, overflow) = a.addingReportingOverflow(b)
-        return overflow ? UInt64.max : sum
-    }
+    private static func saturatingAdd(_ a: UInt64, _ b: UInt64) -> UInt64 { let (s, o) = a.addingReportingOverflow(b); return o ? .max : s }
 
     private func splitIntoChunks(_ payload: Data, chunkSize: Int) -> [Data] {
         var chunks: [Data] = []

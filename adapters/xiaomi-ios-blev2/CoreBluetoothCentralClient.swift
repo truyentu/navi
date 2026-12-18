@@ -10,6 +10,10 @@ public final class LiveCoreBluetoothCentralClient: NSObject, CBCentralManagerDel
     var knownPeripherals: [UUID: CBPeripheral] = [:]
     var connectingPeripheralId: UUID?
     var activePeripheral: CBPeripheral?
+    var restoredPeripheralId: UUID?
+    var pendingRestoreDiscovery: CBPeripheral?
+    var pendingRestoreDiscoveryId: UUID?
+    var pendingRestoreNotifyTargets: [(CBPeripheral, CBCharacteristic)] = []
     var txChar005E: CBCharacteristic?
     var rxChar005F: CBCharacteristic?
     var readyNotifiedPeripheralId: UUID?
@@ -70,7 +74,7 @@ public final class LiveCoreBluetoothCentralClient: NSObject, CBCentralManagerDel
     }
 
     public var isBluetoothPoweredOn: Bool { centralManager?.state == .poweredOn }
-    public var connectedPeripheralId: UUID? { lock.lock(); defer { lock.unlock() }; return activePeripheral?.identifier }
+    public var connectedPeripheralId: UUID? { lock.lock(); defer { lock.unlock() }; return activePeripheral?.identifier ?? restoredPeripheralId }
 
     public var canWriteWithoutResponse: Bool {
         lock.lock()
@@ -194,7 +198,7 @@ public final class LiveCoreBluetoothCentralClient: NSObject, CBCentralManagerDel
         lock.lock()
         let target: CBPeripheral? = knownPeripherals[peripheralId]
             ?? (activePeripheral?.identifier == peripheralId ? activePeripheral : nil)
-        if activePeripheral?.identifier == peripheralId || connectingPeripheralId == peripheralId {
+        if activePeripheral?.identifier == peripheralId || restoredPeripheralId == peripheralId || connectingPeripheralId == peripheralId {
             clearActivePeripheralLocked()
         }
         lock.unlock()
@@ -203,44 +207,28 @@ public final class LiveCoreBluetoothCentralClient: NSObject, CBCentralManagerDel
     }
 
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        lock.lock()
-        if central.state == .poweredOn {
-            let shouldScan = pendingScanOnPowerOn
-            pendingScanOnPowerOn = false
-            lock.unlock()
-            if shouldScan {
-                central.scanForPeripherals(withServices: [BleV2Constants.serviceUUID], options: nil)
-            }
-            return
+        let action = handleCentralStateUpdate(central.state)
+        for (peripheral, char) in action.notifyTargets { peripheral.setNotifyValue(true, for: char) }
+        action.discoverPeripheral?.discoverServices([BleV2Constants.serviceUUID])
+        if action.shouldScan {
+            central.scanForPeripherals(withServices: [BleV2Constants.serviceUUID], options: nil)
         }
-        let droppedId = activePeripheral?.identifier ?? connectingPeripheralId
-        clearActivePeripheralLocked()
-        let cb = _onDidDisconnect
-        lock.unlock()
-        if let droppedId { cb?(droppedId, nil) }
+        if let droppedId = action.droppedId { action.disconnectCb?(droppedId, nil) }
     }
 
     public func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         let restored = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]) ?? []
         let connected = restored.filter { $0.state == .connected }
-        var notifyTargets: [(CBPeripheral, CBCharacteristic)] = []
         lock.lock()
         for peripheral in restored {
             knownPeripherals[peripheral.identifier] = peripheral
             peripheral.delegate = self
         }
-        let primary = connected.first
-        if let primary {
-            clearActivePeripheralLocked()
-            activePeripheral = primary
-            notifyTargets = bindExistingCharacteristicsLocked(on: primary)
-        }
-        let connectedIds = connected.map(\.identifier)
-        let cb = recordRestoredConnectedIdsLocked(connectedIds)
         lock.unlock()
-        for (peripheral, char) in notifyTargets { peripheral.setNotifyValue(true, for: char) }
-        if let primary { primary.discoverServices([BleV2Constants.serviceUUID]) }
-        if !connectedIds.isEmpty { cb?(connectedIds) }
+        let plan = handleWillRestoreState(connectedIds: connected.map(\.identifier), primary: connected.first, centralState: central.state)
+        for (peripheral, char) in plan.notifyTargets { peripheral.setNotifyValue(true, for: char) }
+        plan.discoverPeripheral?.discoverServices([BleV2Constants.serviceUUID])
+        if !plan.connectedIds.isEmpty { plan.restoreCb?(plan.connectedIds) }
     }
 
     public func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
@@ -254,7 +242,7 @@ public final class LiveCoreBluetoothCentralClient: NSObject, CBCentralManagerDel
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         lock.lock()
         knownPeripherals[peripheral.identifier] = peripheral
-        let isExpected = (connectingPeripheralId == peripheral.identifier || activePeripheral?.identifier == peripheral.identifier)
+        let isExpected = (connectingPeripheralId == peripheral.identifier || activePeripheral?.identifier == peripheral.identifier || restoredPeripheralId == peripheral.identifier)
         guard isExpected else {
             lock.unlock()
             central.cancelPeripheralConnection(peripheral)
@@ -263,6 +251,7 @@ public final class LiveCoreBluetoothCentralClient: NSObject, CBCentralManagerDel
         clearActivePeripheralLocked()
         activePeripheral = peripheral
         lock.unlock()
+        central.stopScan()
         peripheral.delegate = self
         peripheral.discoverServices([BleV2Constants.serviceUUID])
     }

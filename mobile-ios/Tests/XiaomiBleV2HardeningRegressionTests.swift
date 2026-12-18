@@ -84,25 +84,31 @@ final class XiaomiBleV2HardeningRegressionTests: XCTestCase {
         }
         XCTAssertNotNil(receivedErr)
         XCTAssertEqual(capacityCallbacks, 0, "Write error must not falsely signal capacity available")
+        XCTAssertEqual(ble.state, .linkLost, "Write error after encrypt must force .linkLost to prevent AES-CCM nonce desync")
         XCTAssertEqual(ble.pendingChunkCount, 0)
         XCTAssertEqual(ble.sentChunkCount, sentBefore + 1, "postErr must not double-count sentChunkCount")
+        central.syncWriteError = nil
+        XCTAssertThrowsError(try ble.sendEncryptedUwpFrame(Data([0xA1, 0x02, 0x03, 0x00, 0x01]), nowMs: 3_010)) {
+            XCTAssertEqual($0 as? BleV2AdapterError, .linkLost)
+        }
 
-        // Multi-chunk: chunk 1 sync-ACKs (sets deferred capacity), chunk 2 errors; re-entrant onWriteError must not deadlock or emit false capacity.
+        // Multi-chunk: chunk 1 sync-ACKs, chunk 2 errors -> re-entrant onWriteError must not deadlock, must see .linkLost, and suppresses chunk-1 capacity.
+        try authenticate(ble, nowMs: 3_020)
         let sentBeforeMulti = ble.sentChunkCount
+        central.syncWriteError = NSError(domain: "CBATTErrorDomain", code: 14, userInfo: [NSLocalizedDescriptionKey: "ATT write failed"])
         central.syncWriteErrorAfterWrittenCount = central.writtenChunks.count + 2
-        var capBeforeReentrant = -1; var reentrantChunks: Int?
+        var capBeforeReentrant = -1; var reentrantErr: Error?
         ble.onWriteError = { _ in
             capBeforeReentrant = capacityCallbacks
             central.syncWriteError = nil; central.syncWriteErrorAfterWrittenCount = nil
-            reentrantChunks = try? ble.sendEncryptedUwpFrame(Data([0xA1, 0x02, 0x05, 0x00, 0x01]), nowMs: 3_100)
+            do { _ = try ble.sendEncryptedUwpFrame(Data([0xA1, 0x02, 0x05, 0x00, 0x01]), nowMs: 3_100) }
+            catch { reentrantErr = error }
         }
         let res = runBounded(ble, central) { _ = try ble.sendEncryptedUwpFrame(Data(repeating: 0x66, count: 400), nowMs: 3_050) }
         XCTAssertTrue(res.completed, "Re-entrant onWriteError must not deadlock txWriteLock")
         guard case .coreFailure? = res.error as? BleV2AdapterError else { return XCTFail("Expected coreFailure, got \(String(describing: res.error))") }
-        XCTAssertEqual(capBeforeReentrant, 0, "Chunk-1 deferred capacity must be suppressed when chunk 2 errors")
-        XCTAssertEqual(reentrantChunks, 1)
-        XCTAssertEqual(ble.sentChunkCount, sentBeforeMulti + 3)
-        XCTAssertEqual(ble.pendingChunkCount, 0)
+        XCTAssertEqual(capBeforeReentrant, 0); XCTAssertEqual(reentrantErr as? BleV2AdapterError, .linkLost)
+        XCTAssertEqual(ble.state, .linkLost); XCTAssertEqual(ble.sentChunkCount, sentBeforeMulti + 2); XCTAssertEqual(ble.pendingChunkCount, 0)
     }
 
     func testDoesNotBurnAesCcmNonceOnQueueFullAndRetriesMidFrameBackpressure() throws {
@@ -234,20 +240,21 @@ final class XiaomiBleV2HardeningRegressionTests: XCTestCase {
         XCTAssertTrue(stall.completed, "Sustained mid-frame backpressure must not livelock")
         guard stall.completed else { return }
         XCTAssertEqual(stall.error as? BleV2AdapterError, .queueFull)
-        XCTAssertGreaterThanOrEqual(stall.elapsedMs, 200)
-        XCTAssertLessThan(stall.elapsedMs, 1_500)
-        XCTAssertEqual(central.writtenChunks.count - chunksBefore, 1)
-        XCTAssertGreaterThan(central.backpressureHits, 1)
-        XCTAssertEqual(ble.sentChunkCount - sentBefore, 1)
-        XCTAssertEqual(ble.pendingChunkCount, 1, "Must release 2 unwritten chunks while retaining 1 in-flight chunk")
+        XCTAssertGreaterThanOrEqual(stall.elapsedMs, 200); XCTAssertLessThan(stall.elapsedMs, 1_500)
+        XCTAssertEqual(central.writtenChunks.count - chunksBefore, 1); XCTAssertGreaterThan(central.backpressureHits, 1)
+        XCTAssertEqual(ble.sentChunkCount - sentBefore, 1); XCTAssertEqual(ble.pendingChunkCount, 1); XCTAssertEqual(ble.state, .linkLost)
 
-        // Verify txWriteLock was released and transport recovers once central drains.
+        // Verify txWriteLock released, desynced send blocked with .linkLost, and re-handshake recovers cleanly.
         ble.acknowledgeChunksWritten(1, nowMs: 2_300)
         central.stallAfterWrittenCount = nil; central.canWriteWithoutResponse = true; central.syncAckWrites = true
+        XCTAssertThrowsError(try ble.sendEncryptedUwpFrame(Data([0xA1, 0x02, 0x04, 0x00, 0x07]), nowMs: 2_350)) {
+            XCTAssertEqual($0 as? BleV2AdapterError, .linkLost)
+        }
+        try authenticate(ble, nowMs: 2_360)
         XCTAssertEqual(try ble.sendEncryptedUwpFrame(Data([0xA1, 0x02, 0x04, 0x00, 0x07]), nowMs: 2_400), 1)
         XCTAssertEqual(ble.pendingChunkCount, 0)
 
-        // Spurious ready storm (ready == true on every failed chunk 2) must exit bounded without CPU spin or false capacity callback.
+        // Spurious ready storm (ready == true on every failed chunk 2) exits bounded without CPU spin or false capacity.
         var falseCap = 0; ble.onWriteCapacityAvailable = { falseCap += 1 }
         let stormChunks = central.writtenChunks.count, stormSent = ble.sentChunkCount, stormHits0 = central.backpressureHits
         central.stallAfterWrittenCount = stormChunks + 1; central.spuriousReadyOnQueueFull = true
@@ -256,12 +263,9 @@ final class XiaomiBleV2HardeningRegressionTests: XCTestCase {
         guard storm.completed else { return }
         let stormHits = central.backpressureHits - stormHits0
         XCTAssertEqual(storm.error as? BleV2AdapterError, .queueFull)
-        XCTAssertGreaterThanOrEqual(storm.elapsedMs, 200)
-        XCTAssertLessThan(storm.elapsedMs, 1_500)
-        XCTAssertGreaterThan(stormHits, 1)
-        XCTAssertLessThan(stormHits, 150, "Spurious ready storm must be paced instead of busy-spinning")
-        XCTAssertEqual(falseCap, 0, "Chunk-1 sync ACK must not fire capacity callback after mid-frame queueFull")
-        XCTAssertEqual(ble.sentChunkCount - stormSent, 1)
-        XCTAssertEqual(ble.pendingChunkCount, 0)
+        XCTAssertGreaterThanOrEqual(storm.elapsedMs, 200); XCTAssertLessThan(storm.elapsedMs, 1_500)
+        XCTAssertGreaterThan(stormHits, 1); XCTAssertLessThan(stormHits, 150)
+        XCTAssertEqual(falseCap, 0); XCTAssertEqual(ble.state, .linkLost)
+        XCTAssertEqual(ble.sentChunkCount - stormSent, 1); XCTAssertEqual(ble.pendingChunkCount, 0)
     }
 }
