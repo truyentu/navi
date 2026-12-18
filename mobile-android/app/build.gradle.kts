@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "1.0.0-m1a1"
+        versionName = "1.0.0-m1a2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -86,6 +86,7 @@ dependencies {
     implementation("org.maplibre.gl:android-sdk:11.12.0")
 
     "playStoreImplementation"("com.android.billingclient:billing-ktx:7.1.1")
+    "playStoreImplementation"("com.google.android.gms:play-services-location:21.3.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

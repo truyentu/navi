@@ -1,40 +1,42 @@
 package vn.navi
 
-import androidx.compose.foundation.layout.Arrangement
+import android.os.Build
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import vn.navi.core.mock.GeoPoint
+import vn.navi.core.mock.TripState
 import vn.navi.features.billing.BillingScreen
 import vn.navi.features.billing.BillingUiState
+import vn.navi.features.dashboard.WatchDashboardController
+import vn.navi.features.dashboard.WatchDashboardScreen
+import vn.navi.features.diagnostics.OemDiagnosticsScreen
+import vn.navi.features.diagnostics.OemDiagnosticsWizard
+import vn.navi.features.journal.RideJournalController
+import vn.navi.features.journal.RideJournalScreen
+import vn.navi.features.journal.RideRecord
+import vn.navi.features.location.NavForegroundService
 import vn.navi.features.onboarding.OnboardingController
-import vn.navi.features.onboarding.OnboardingLayoutSpec
 import vn.navi.features.onboarding.OnboardingScreen
 import vn.navi.features.routing.MapRoutingController
 import vn.navi.features.routing.MapRoutingScreen
 import vn.navi.features.search.ParsedNavIntent
 import vn.navi.features.search.SearchController
 import vn.navi.features.search.SearchScreen
-
-private enum class ShellTab { MAP, SEARCH, BILLING }
 
 @Composable
 fun NaviShellRoot(
@@ -43,62 +45,69 @@ fun NaviShellRoot(
     incomingIntent: ParsedNavIntent,
     onConsumeIntent: () -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val onboarding = remember { OnboardingController(isOffline = initialOffline) }
+    val onboarding = remember {
+        OnboardingController(isOffline = initialOffline).apply {
+            if (app.isPolicyAccepted()) {
+                setPolicyAccepted(true)
+                completeOfflineReady()
+            }
+        }
+    }
     var onboardingState by remember { mutableStateOf(onboarding.state) }
 
     val routing = remember { MapRoutingController(app.coreGateway, app.apiClient, app.errorCatalog) }
     var routingState by remember { mutableStateOf(routing.state) }
+    val gnssState by app.gnssBridge.stateFlow.collectAsState()
 
     val search = remember {
-        SearchController(
-            core = app.coreGateway,
-            catalog = app.errorCatalog,
-            searchFetcher = { q, legacy ->
-                app.apiClient.searchPlaces(query = q, includeLegacy63 = legacy)
-            },
-        )
+        SearchController(app.coreGateway, app.errorCatalog, searchFetcher = { q, leg ->
+            app.apiClient.searchPlaces(query = q, includeLegacy63 = leg)
+        })
     }
     var searchQuery by remember { mutableStateOf("") }
     var searchState by remember { mutableStateOf(search.state) }
 
-    var billingState by remember {
-        mutableStateOf(BillingUiState(flavorName = BuildConfig.DISTRIBUTION_FLAVOR))
+    val dashboard = remember { WatchDashboardController(app.coreGateway) }
+    var dashboardState by remember { mutableStateOf(dashboard.state) }
+    val journal = remember { RideJournalController(app.rideJournalRepository, preloadSync = false) }
+    var journalState by remember { mutableStateOf(journal.state) }
+    val diagnostics = remember {
+        OemDiagnosticsWizard(OemDiagnosticsWizard.detectProfile(Build.MANUFACTURER, Build.BRAND), app.errorCatalog)
     }
-    var activeTab by remember { mutableStateOf(ShellTab.MAP) }
+    var diagnosticsState by remember { mutableStateOf(diagnostics.state) }
+    var gmapsMirrorOn by remember { mutableStateOf(app.gmapsMirrorListener.isEnabled) }
+    var billingState by remember { mutableStateOf(BillingUiState(flavorName = BuildConfig.DISTRIBUTION_FLAVOR)) }
+    var activeTabName by rememberSaveable { mutableStateOf(ShellTab.MAP.name) }
+    val activeTab = ShellTab.entries.firstOrNull { it.name == activeTabName } ?: ShellTab.MAP
     var routeJob by remember { mutableStateOf<Job?>(null) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
+    var tripStartedAtMs by remember { mutableStateOf(0L) }
 
-    fun launchRoute(
-        origin: GeoPoint,
-        destination: GeoPoint,
-        viaPoints: List<GeoPoint> = emptyList(),
-        label: String? = null,
-    ) {
+    fun setTab(tab: ShellTab) { activeTabName = tab.name }
+
+    fun launchRoute(origin: GeoPoint, dest: GeoPoint, via: List<GeoPoint> = emptyList(), label: String? = null) {
         routeJob?.cancel()
-        routeJob = scope.launch {
-            routingState = routing.planRoute(
-                origin = origin,
-                destination = destination,
-                viaPoints = viaPoints,
-                destinationLabel = label,
-            )
-        }
+        routeJob = scope.launch { routingState = routing.planRoute(origin, dest, via, destinationLabel = label) }
     }
 
     fun launchSearch(query: String) {
         searchJob?.cancel()
-        searchJob = scope.launch {
-            searchState = search.search(query)
+        searchJob = scope.launch { searchState = search.search(query) }
+    }
+
+    fun startFgsIfPermitted() {
+        if (NavForegroundService.canStartForeground(context)) {
+            runCatching { ContextCompat.startForegroundService(context, NavForegroundService.startIntent(context)) }
         }
     }
 
+    LaunchedEffect(Unit) { journalState = journal.loadAsync() }
+
     LaunchedEffect(onboardingState.trialUnlockedOffline) {
         if (onboardingState.trialUnlockedOffline && !billingState.trialActive) {
-            billingState = billingState.copy(
-                trialActive = true,
-                trialExpiresAt = billingState.trialExpiresAt ?: "7 ngày (ngoại tuyến)",
-            )
+            billingState = billingState.copy(trialActive = true, trialExpiresAt = billingState.trialExpiresAt ?: "7 ngày (ngoại tuyến)")
         }
     }
 
@@ -106,49 +115,40 @@ fun NaviShellRoot(
         if (!onboardingState.completed || incomingIntent == ParsedNavIntent.None) return@LaunchedEffect
         when (incomingIntent) {
             is ParsedNavIntent.Destination -> {
-                activeTab = ShellTab.MAP
+                setTab(ShellTab.MAP)
                 launchRoute(routingState.origin, incomingIntent.point, label = incomingIntent.label)
-                onConsumeIntent()
             }
             is ParsedNavIntent.RoutePoints -> {
-                activeTab = ShellTab.MAP
+                setTab(ShellTab.MAP)
                 val pts = incomingIntent.points
-                if (pts.size == 1) {
-                    launchRoute(routingState.origin, pts.first())
-                } else {
-                    launchRoute(pts.first(), pts.last(), viaPoints = pts.subList(1, pts.lastIndex))
-                }
-                onConsumeIntent()
+                if (pts.size == 1) launchRoute(routingState.origin, pts.first())
+                else launchRoute(pts.first(), pts.last(), via = pts.subList(1, pts.lastIndex))
             }
             is ParsedNavIntent.SearchQuery -> {
-                activeTab = ShellTab.SEARCH
+                setTab(ShellTab.SEARCH)
                 searchQuery = incomingIntent.query
                 launchSearch(incomingIntent.query)
-                onConsumeIntent()
             }
             is ParsedNavIntent.Invalid -> {
-                activeTab = ShellTab.MAP
+                setTab(ShellTab.MAP)
                 routingState = routing.showError(incomingIntent.error)
-                onConsumeIntent()
             }
             ParsedNavIntent.None -> Unit
         }
+        onConsumeIntent()
     }
 
     LaunchedEffect(activeTab) {
         if (activeTab == ShellTab.BILLING) {
             val loaded = app.billingProvider.loadOfferings()
-            billingState = loaded.copy(
-                trialActive = billingState.trialActive,
-                trialExpiresAt = billingState.trialExpiresAt,
-            )
+            billingState = loaded.copy(trialActive = billingState.trialActive, trialExpiresAt = billingState.trialExpiresAt)
         }
     }
 
     if (!onboardingState.completed) {
         OnboardingScreen(
             state = onboardingState,
-            onTogglePolicyAccepted = { onboarding.setPolicyAccepted(it); onboardingState = onboarding.state },
+            onTogglePolicyAccepted = { onboarding.setPolicyAccepted(it); app.savePolicyAccepted(it); onboardingState = onboarding.state },
             onTogglePolicySummary = { onboarding.togglePolicySummary(); onboardingState = onboarding.state },
             onSelectWatch = { onboarding.selectWatchMode(it); onboardingState = onboarding.state },
             onAdvance = { onboarding.advance(); onboardingState = onboarding.state },
@@ -157,31 +157,46 @@ fun NaviShellRoot(
         return
     }
 
+    val effectiveRoutingState = if (routingState.bannerError == null &&
+        routingState.tripSnapshot?.state == TripState.NAVIGATING &&
+        gnssState.weakSignalWarning != null
+    ) {
+        routingState.copy(bannerError = gnssState.weakSignalWarning)
+    } else {
+        routingState
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        val minDp = OnboardingLayoutSpec.MIN_TOUCH_TARGET_DP.dp
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            listOf(ShellTab.MAP to "Bản đồ", ShellTab.SEARCH to "Tìm kiếm", ShellTab.BILLING to "Gói cước")
-                .forEach { (tab, label) ->
-                    val mod = Modifier.weight(1f).defaultMinSize(minWidth = minDp, minHeight = minDp)
-                    if (activeTab == tab) {
-                        Button(onClick = { activeTab = tab }, modifier = mod) { Text(label, softWrap = true) }
-                    } else {
-                        OutlinedButton(onClick = { activeTab = tab }, modifier = mod) { Text(label, softWrap = true) }
-                    }
-                }
-        }
+        ShellTabBar(activeTab = activeTab, onSelectTab = ::setTab)
         when (activeTab) {
             ShellTab.MAP -> MapRoutingScreen(
-                state = routingState,
+                state = effectiveRoutingState,
                 onSelectMode = { routingState = routing.selectMode(it) },
                 onToggleMainRoads = { routingState = routing.togglePreferMainRoads(it) },
                 onPlanSampleRoute = { launchRoute(routingState.origin, GeoPoint(10.8712, 106.7689)) },
-                onStartTrip = { routingState = routing.startNavigation(it) },
-                onStartFreeRide = { routingState = routing.startFreeRide() },
-                onStopTrip = { routingState = routing.stopNavigation() },
+                onStartTrip = {
+                    val next = routing.startNavigation(it)
+                    routingState = next
+                    if (next.tripSnapshot?.state == TripState.NAVIGATING) {
+                        app.gnssBridge.reset()
+                        tripStartedAtMs = System.currentTimeMillis()
+                        startFgsIfPermitted()
+                    }
+                },
+                onStartFreeRide = {
+                    app.gnssBridge.reset()
+                    tripStartedAtMs = System.currentTimeMillis()
+                    routingState = routing.startFreeRide()
+                    startFgsIfPermitted()
+                },
+                onStopTrip = {
+                    val endedAt = System.currentTimeMillis()
+                    val record = buildCompletedRideRecord(routingState, gnssState, tripStartedAtMs, endedAt)
+                    runCatching { context.stopService(NavForegroundService.stopIntent(context)) }
+                    app.gnssBridge.reset()
+                    routingState = routing.stopNavigation()
+                    scope.launch { journalState = journal.recordRideAsync(record) }
+                },
                 onDismissError = { routingState = routing.dismissError() },
             )
             ShellTab.SEARCH -> SearchScreen(
@@ -190,34 +205,62 @@ fun NaviShellRoot(
                 onQueryChange = { searchQuery = it },
                 onExecuteSearch = { launchSearch(it) },
                 onSelectPlace = { place ->
-                    activeTab = ShellTab.MAP
+                    setTab(ShellTab.MAP)
                     launchRoute(routingState.origin, GeoPoint(place.lat, place.lon), label = place.name)
                 },
+            )
+            ShellTab.WATCH -> WatchDashboardScreen(
+                state = dashboardState,
+                onSelectStyle = { dashboardState = dashboard.selectStyle(it) },
+                onSelectSleepMode = { dashboardState = dashboard.selectSleepMode(it) },
+                onAdjustClockPx = { dashboardState = dashboard.setClockPx(it) },
+                onAdjustStreetPx = { dashboardState = dashboard.setStreetPx(it) },
+                onSelectRouteColor = { dashboardState = dashboard.setRouteColorIndex(it) },
+                onSelectRotation = { dashboardState = dashboard.setRotationDeg(it) },
+                onSetHapticMaster = { dashboardState = dashboard.setHapticMaster(it) },
+                onSelectHapticPreset = { dashboardState = dashboard.updateHapticPreset(it) },
+                onToggleHapticChannels = { t, sc, os, c -> dashboardState = dashboard.setHapticChannels(t, sc, os, c) },
+                onSetHapticStrength = { dashboardState = dashboard.setHapticStrength(it) },
+                onAdjustCooldownS = { dashboardState = dashboard.updateHapticCooldown(it) },
+                onManualPing = { dashboard.requestManualPing(isDashboardInForeground = true); dashboardState = dashboard.state },
+                onYieldBle = { dashboardState = dashboard.requestYieldBleToCompanion() },
+            )
+            ShellTab.JOURNAL -> RideJournalScreen(
+                state = journalState,
+                onExportGpx = { journal.exportGpx(it); journalState = journal.state },
+                onRecordSampleRide = {
+                    val now = System.currentTimeMillis()
+                    val rec = RideRecord("ride-$now", "Chuyến mẫu Thủ Đức", now - 600_000L, now, 6_400, 50f, 38f, 2, 4_500, listOf(GeoPoint(10.776912, 106.700934), GeoPoint(10.871245, 106.768912)))
+                    scope.launch { journalState = journal.recordRideAsync(rec) }
+                },
+            )
+            ShellTab.DIAGNOSTICS -> OemDiagnosticsScreen(
+                state = diagnosticsState,
+                gmapsMirrorEnabled = gmapsMirrorOn,
+                onRefreshSystemPermissions = { perm ->
+                    diagnosticsState = diagnostics.updateChecklist(
+                        locationGranted = perm.locationGranted,
+                        notificationAccessGranted = perm.notificationAccessGranted,
+                        batteryUnrestricted = perm.batteryUnrestricted || diagnostics.state.batteryUnrestricted,
+                    )
+                },
+                onToggleGmapsMirror = { gmapsMirrorOn = it; app.gmapsMirrorListener.setEnabled(it) },
+                onToggleBatteryUnrestricted = { diagnosticsState = diagnostics.updateChecklist(batteryUnrestricted = it) },
+                onToggleAssociatedLaunch = { diagnosticsState = diagnostics.updateChecklist(associatedLaunchAllowed = it) },
             )
             ShellTab.BILLING -> BillingScreen(
                 state = billingState,
                 onActivateTrial = {
                     scope.launch {
-                        val res = try {
-                            app.apiClient.startNonIapTrial(app.deviceId, BuildConfig.API_PLATFORM_ID)
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (_: Exception) {
-                            null
-                        }
-                        billingState = billingState.copy(
-                            trialActive = true,
-                            trialExpiresAt = res?.trialExpiresAt ?: "7 ngày (ngoại tuyến)",
-                        )
+                        val res = try { app.apiClient.startNonIapTrial(app.deviceId, BuildConfig.API_PLATFORM_ID) }
+                        catch (ce: CancellationException) { throw ce } catch (_: Exception) { null }
+                        billingState = billingState.copy(trialActive = true, trialExpiresAt = res?.trialExpiresAt ?: "7 ngày (ngoại tuyến)")
                     }
                 },
                 onReloadOfferings = {
                     scope.launch {
                         val loaded = app.billingProvider.loadOfferings()
-                        billingState = loaded.copy(
-                            trialActive = billingState.trialActive,
-                            trialExpiresAt = billingState.trialExpiresAt,
-                        )
+                        billingState = loaded.copy(trialActive = billingState.trialActive, trialExpiresAt = billingState.trialExpiresAt)
                     }
                 },
                 onSelectOffering = { },

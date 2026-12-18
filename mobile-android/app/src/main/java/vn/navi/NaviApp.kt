@@ -9,6 +9,12 @@ import vn.navi.data.NaviApiClient
 import vn.navi.features.billing.BillingProvider
 import vn.navi.features.billing.FlavorBillingFactory
 import vn.navi.features.errors.ErrorCatalog
+import vn.navi.features.journal.RideJournalRepository
+import vn.navi.features.journal.SqliteRideJournalRepository
+import vn.navi.features.listeners.GmapsMirrorListener
+import vn.navi.features.listeners.ZaloCallAlertBridge
+import vn.navi.features.listeners.ZaloIncomingClassifier
+import vn.navi.features.location.GnssSensorFusionBridge
 
 class NaviApp : Application() {
     lateinit var deviceId: String
@@ -20,6 +26,14 @@ class NaviApp : Application() {
     lateinit var apiClient: NaviApiClient
         private set
     lateinit var billingProvider: BillingProvider
+        private set
+    lateinit var gnssBridge: GnssSensorFusionBridge
+        private set
+    lateinit var zaloCallBridge: ZaloCallAlertBridge
+        private set
+    lateinit var gmapsMirrorListener: GmapsMirrorListener
+        private set
+    lateinit var rideJournalRepository: RideJournalRepository
         private set
 
     override fun onCreate() {
@@ -37,6 +51,20 @@ class NaviApp : Application() {
             deviceToken = deviceToken,
         )
         billingProvider = FlavorBillingFactory.create(this, errorCatalog)
+        gnssBridge = GnssSensorFusionBridge(coreGateway, errorCatalog)
+        zaloCallBridge = ZaloCallAlertBridge(ZaloIncomingClassifier(), coreGateway)
+        gmapsMirrorListener = GmapsMirrorListener(initialEnabled = false)
+        rideJournalRepository = SqliteRideJournalRepository(this)
+    }
+
+    fun isPolicyAccepted(): Boolean =
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_POLICY_ACCEPTED, false)
+
+    fun savePolicyAccepted(accepted: Boolean) {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_POLICY_ACCEPTED, accepted)
+            .apply()
     }
 
     private fun loadOrCreateDeviceId(): String {
@@ -51,5 +79,6 @@ class NaviApp : Application() {
     companion object {
         private const val PREFS_NAME = "navi_device_prefs"
         private const val KEY_DEVICE_ID = "device_id"
+        private const val KEY_POLICY_ACCEPTED = "policy_accepted"
     }
 }

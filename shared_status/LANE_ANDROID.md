@@ -2,23 +2,23 @@
 
 - **Branch / Base:** `lane/mobile-android` (tách từ `contracts-v1.0.0` @ `f7acb7e`)
 - **Gate Result:** `python scripts/gate_local.py --strict --lane=AG-4` → **PASS (0 violation(s))**
-- **R2 Reviews:** `brand-spec-reviewer` (**COMPLIANT**, 0 Critical / 0 Important) & `brand-code-reviewer` (**APPROVED WITH MINOR RECOMMENDATIONS**, 0 Critical / 0 Important)
+- **R2 Reviews:** `M1-A1` & `M1-A2` đều đạt **COMPLIANT / APPROVED** từ cả `brand-spec-reviewer` & `brand-code-reviewer` (`0` Critical, `0` Important)
 
 ## Completed Units
-- [x] **M1-A1 (`R2` — Compose Thin Shell 2 Flavor, Offline Onboarding & 31/31 Error Catalog):**
-  - Dựng Gradle `mobile-android/` (Gradle 8.9, AGP 8.7.3, Kotlin 2.0.21, Compose BOM `2024.10.01`, MapLibre Native `11.12.0`) với 2 flavor `playStore` & `directAppGallery`, nối trực tiếp `sim-mock/navi-mock-core/KotlinStub/`, `contracts/errors/error_catalog.json` và `sim-mock/navi-mock-api/`.
-  - **Zero-Blocker Offline Onboarding:** tóm tắt Điều khoản & Chính sách 100% offline + ô tích `Đồng ý chính sách` `≥ 48×48 dp` tách khỏi nút xem tóm tắt, chạy 0 network ở Chế độ Máy bay, không khóa Play Integrity, `verticalScroll` & xếp dọc nút an toàn ở cỡ chữ `200%`.
-  - **Ánh xạ 31/31 `error_catalog.json`:** phủ đủ `17/17` `NaviError` + `14` mã platform/billing/watch/OEM/GNSS, 0 chuỗi lỗi thô hay `UPPER_SNAKE_CASE` lọt ra UI.
-  - **Vertical Slices:** `NaviApp` (UUID `SharedPreferences`), `MainActivity`/`NaviShellRoot` (`safeDrawingPadding()`, hủy job cũ), `MapRouting` (MapLibre lifecycle an toàn, online→offline fallback `< 200 ms`, `via_points`, giữ `400/ROUTE_NO_PATH` không fallback), `Search` (`normalizeVnQuery`, debounce `320 ms`, LRU 24h thread-safe) + `NavIntentParser` (`ACTION_VIEW` `geo:`/RFC 5870/GMaps URL & `ACTION_SEND`).
-  - **Dual-Flavor Billing & StoreCompliance:** `playStore` có `<queries>` GMS/Vending, timeout tải giá `8s` (`BILLING_PLAY_PRICE_TIMEOUT`), nhận diện Non-GMS `1s` (`BILLING_NON_GMS_DEVICE`), `queryProductDetailsAsync`, tách lỗi mạng tạm thời khỏi Non-GMS, Trial 7 ngày Non-IAP, và **0 chuỗi/class thanh toán ngoài** (xác minh cả source lẫn nhị phân `app-playStore-debug.apk`); `directAppGallery` cô lập AppGallery IAP + VietQR trong `src/directAppGallery/`.
-  - **Verification Evidence:** `./gradlew testPlayStoreDebugUnitTest testDirectAppGalleryDebugUnitTest --max-workers=4` (`21/21` playStore PASS, `18/18` directAppGallery PASS), `assemblePlayStoreDebug` + `assembleDirectAppGalleryDebug` PASS, toàn bộ 24 `.kt` `≤ 276L` (trần `280L`).
+- [x] **M1-A1 (`R2` @ `8f01bbb` — Compose Thin Shell 2 Flavor, Offline Onboarding & 31/31 Error Catalog):**
+  - Gradle 2 flavor (`playStore` & `directAppGallery`) nối `KotlinStub`, `error_catalog.json`, `navi-mock-api`; Zero-Blocker Offline Onboarding (`≥ 48×48 dp`, tóm tắt Chính sách 100% offline, Airplane Mode + font `200%`); ánh xạ `31/31` lỗi; MapLibre, Search (`normalizeVnQuery`, debounce `320 ms`, LRU 24h) + `NavIntentParser` (`geo:`/GMaps/Share); Billing `playStore` (`8s` timeout, `1s` Non-GMS, `<queries>`, `0` chuỗi thanh toán ngoài cả source lẫn APK) vs `directAppGallery` (AppGallery IAP + VietQR).
+- [x] **M1-A2 (`R2` — FGS GNSS 3DMA, Zalo/GMaps Listeners An toàn, OEM Wizard, WatchDashboard & RideJournal):**
+  - `ZaloIncomingClassifier` + `ZaloCallAlertBridge` + `NaviNotificationListenerService`: Strict Incoming-Only (đủ 2 nút `Nghe + Từ chối`, bắt buộc ngữ cảnh cuộc gọi `CATEGORY_CALL`/`CallStyle`/ongoing, chặn 100% `"Đang gọi"`, NBSP `\u00A0`, `usesChronometer`, lời mời kết bạn; chỉ enqueue `0x06` `P0_CRITICAL` `< 200 ms`, không tự pop hàng đợi TX; dọn TTL + `onListenerDisconnected`).
+  - `GmapsMirrorListener`: mặc định **TẮT (Opt-In)**, lọc `FLAG_ONGOING_EVENT + CATEGORY_NAVIGATION + nút Thoát`, chặn 100% Glanceable Preview, khóa theo `activeNotificationKey`, parse NBSP & `1.200 m`.
+  - `NavForegroundService` (`location|connectedDevice`, `START_NOT_STICKY`, kiểm tra runtime `ACCESS_FINE_LOCATION`/`BLUETOOTH_CONNECT` an toàn `targetSdk = 35`) + `DualStreamLocationSource` (`playStore` FLP 3DMA + `GPS_PROVIDER` Doppler vs `directAppGallery` 0 GMS) + `GnssSensorFusionBridge` (ưu tiên vị trí FLP 3DMA, lọc `NaN`, dung sai lệch UTC `±3s`, `GNSS_SIGNAL_WEAK` lên UI, 0 gói khi `IDLE`).
+  - `OemDiagnosticsWizard` + `OemDeepIntentResolver` (HyperOS, OneUI, ColorOS Associated Launch, OriginOS, EMUI, đọc quyền hệ thống thật ở `ON_RESUME`, `OEM_ASSOCIATED_LAUNCH_DENIED`), `WatchDashboard` (4 Style, 4 Sleep gồm `Auto Eco` & `Dim Sleep 75–80%`, `Tùy chỉnh Chữ & 5 Màu tuyến` trong `clamp()`, Ma trận Rung đầy đủ `cooldown ≥ 15s`, ping chỉ khi Foreground) và `RideJournal` (SQLite cục bộ async `Dispatchers.IO`, `GpxExporter` `%.6f`).
+  - **Verification:** `./gradlew testPlayStoreDebugUnitTest testDirectAppGalleryDebugUnitTest --max-workers=4` (`40/40` playStore PASS, `37/37` directAppGallery PASS, `0` warning); `49/49` file `.kt` `≤ 270L` (trần `280L`).
 
 ## In Progress / Blockers
-- [ ] **M1-A2 (`R2`):** FGS GNSS 3DMA (`NavForegroundService`), `ZaloIncomingClassifier` (`Strict Incoming-Only`), `GmapsMirrorListener` (Opt-In), `OemDiagnosticsWizard`, `WatchDashboard`, `RideJournal`.
-- [ ] **M1-A3 (`R3`):** 2 Android Watch Adapters tách rời (`adapters/xiaomi-android-xms/`, `adapters/huawei-wearengine-android/`) và chuyển `KotlinStub` → `navi-core.aar` ở Wave 2.
+- [ ] **M1-A3 (`R3`):** 2 Android Watch Adapters tách rời (`adapters/xiaomi-android-xms/`, `adapters/huawei-wearengine-android/`) và thay `KotlinStub` → `navi-core.aar` ở Wave 2.
 
 ## Contract Change Requests (`CR`)
 - None.
 
 ## Out-of-Scope Debt Spotted
-- **M1-A2 follow-ups (AG-4):** Chuyển state trong `NaviShellRoot` sang `ViewModel` + lưu trạng thái đồng ý chính sách vào `SharedPreferences`; tách `OfflinePolicyConsentSection` khỏi `OnboardingScreen.kt` (`276L/280L`) khi mở rộng; vẽ polyline lên `MapLibreHost`; nối `onSelectOffering` khi tích hợp luồng checkout thật; thêm instrumented Compose UI test khi có runner Android emulator trên CI.
+- **Wave 2 / CI follow-ups (AG-4):** Thay ước lượng quãng đường chuyến trong `buildCompletedRideRecord` bằng odometer từ `navi-core.aar`; chuyển toàn bộ state `NaviShellRoot` sang `ViewModel`; bổ sung instrumented/Robolectric tests cho `SqliteRideJournalRepository` & Compose 200% khi có Android emulator runner trên CI; nối `onSelectOffering` với luồng checkout thật.
