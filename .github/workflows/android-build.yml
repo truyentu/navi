@@ -1,0 +1,405 @@
+name: navi2 Android & NDK AAR Build (Ubuntu)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "main"
+      - "lane/mobile-android"
+      - "lane/mobile-android/**"
+      - "lane/core-rust"
+      - "lane/core-rust/**"
+    paths:
+      - ".github/workflows/android-build.yml"
+      - "mobile-android/**"
+      - "adapters/xiaomi-android-xms/**"
+      - "adapters/huawei-wearengine-android/**"
+      - "sim-mock/navi-mock-core/KotlinStub/**"
+      - "core-rust/**"
+      - "profiles/**"
+      - "contracts/uwp-nav-v1/**"
+      - "contracts/uniffi/**"
+      - "contracts/errors/**"
+      - "contracts/CONTRACTS_SHA256.txt"
+      - "scripts/lock_rules.py"
+  pull_request:
+    branches:
+      - "main"
+    paths:
+      - ".github/workflows/android-build.yml"
+      - "mobile-android/**"
+      - "adapters/xiaomi-android-xms/**"
+      - "adapters/huawei-wearengine-android/**"
+      - "sim-mock/navi-mock-core/KotlinStub/**"
+      - "core-rust/**"
+      - "profiles/**"
+      - "contracts/uwp-nav-v1/**"
+      - "contracts/uniffi/**"
+      - "contracts/errors/**"
+      - "contracts/CONTRACTS_SHA256.txt"
+      - "scripts/lock_rules.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  rust-android-aar:
+    name: Rust Android NDK & navi-core.aar (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify sealed contracts integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/lock_rules.py --verify-contracts
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Cargo registry, cargo-ndk & Android target artifacts
+        if: hashFiles('core-rust/Cargo.lock') != ''
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin/cargo-ndk
+            core-rust/target
+          key: ubuntu-cargo-android-ndk412-${{ hashFiles('core-rust/Cargo.lock') }}
+          restore-keys: |
+            ubuntu-cargo-android-ndk412-
+
+      - name: Cache pinned kotlinc 2.0.21 & JNA 5.15.0 JAR
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/navi2-android-tools
+          key: ubuntu-android-tools-kotlin-2.0.21-jna-5.15.0
+
+      - name: Set up Android NDK, Rust targets, cargo-ndk, kotlinc 2.0.21 & JNA 5.15.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export CARGO_BUILD_JOBS=4
+
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            echo "::error::Android NDK directory not found (ANDROID_NDK_LATEST_HOME unset)"
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "[OK] Resolved Android NDK: $NDK_DIR"
+
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+          rustc --version
+          cargo --version
+
+          if ! command -v cargo-ndk >/dev/null 2>&1 || ! cargo-ndk --version | grep -q '4\.1\.2'; then
+            cargo install cargo-ndk --version 4.1.2 --locked -j 4
+          fi
+          cargo-ndk --version
+
+          TOOLS_DIR="$HOME/.cache/navi2-android-tools"
+          mkdir -p "$TOOLS_DIR"
+
+          KOTLIN_ZIP="$TOOLS_DIR/kotlin-compiler-2.0.21.zip"
+          KOTLIN_SHA="0352c0a45bd22f80f6b26e485cd04da8047baa5de54865281fb9f89a4a7bcf2a"
+          if [ ! -x "$TOOLS_DIR/kotlinc/bin/kotlinc" ]; then
+            curl -fsSL --retry 3 --retry-delay 2 \
+              -o "$KOTLIN_ZIP" \
+              "https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip"
+            echo "${KOTLIN_SHA}  ${KOTLIN_ZIP}" | sha256sum -c -
+            rm -rf "$TOOLS_DIR/kotlinc"
+            unzip -q "$KOTLIN_ZIP" -d "$TOOLS_DIR"
+            rm -f "$KOTLIN_ZIP"
+          fi
+          echo "$TOOLS_DIR/kotlinc/bin" >> "$GITHUB_PATH"
+          "$TOOLS_DIR/kotlinc/bin/kotlinc" -version
+
+          JNA_FILE="$TOOLS_DIR/jna-5.15.0.jar"
+          JNA_SHA="a564158d28ab5127fc6a958028ed54279fe0999662c46425b6a3b09a2a52094d"
+          if [ ! -f "$JNA_FILE" ] || ! echo "${JNA_SHA}  ${JNA_FILE}" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fsSL --retry 3 --retry-delay 2 \
+              -o "$JNA_FILE" \
+              "https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.15.0/jna-5.15.0.jar"
+          fi
+          echo "${JNA_SHA}  ${JNA_FILE}" | sha256sum -c -
+          echo "JNA_JAR=$JNA_FILE" >> "$GITHUB_ENV"
+
+      - name: Test core-rust & package 16 KB aligned navi-core.aar (fail-closed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export CARGO_BUILD_JOBS=4
+
+          cargo test --manifest-path core-rust/Cargo.toml --workspace -j 4
+          python3 -m unittest core-rust/scripts/test_package_sdk.py -v
+
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          mkdir -p core-rust/dist/android
+          python3 core-rust/scripts/package_sdk.py \
+            --targets android \
+            --profile release \
+            --jobs 4 \
+            --sha-file core-rust/dist/android/CORE_SDK_ANDROID_SHA256.txt
+          python3 core-rust/scripts/package_sdk.py \
+            --verify \
+            --sha-file core-rust/dist/android/CORE_SDK_ANDROID_SHA256.txt
+
+          python3 - <<'PY'
+          import io, re, struct, sys, zipfile
+          from pathlib import Path
+
+          def check_elf64_16kb(raw: bytes, label: str) -> None:
+              if len(raw) < 64 or raw[:4] != b"\x7fELF" or raw[4] != 2 or raw[5] != 1:
+                  print(f"::error::{label} is not a valid little-endian ELF64 binary", file=sys.stderr)
+                  sys.exit(1)
+              e_phoff = struct.unpack_from("<Q", raw, 32)[0]
+              e_phentsize, e_phnum = struct.unpack_from("<HH", raw, 54)
+              if e_phentsize < 56 or e_phnum == 0 or e_phoff + e_phentsize * e_phnum > len(raw):
+                  print(f"::error::{label} has malformed ELF64 program header table", file=sys.stderr)
+                  sys.exit(1)
+              loads = 0
+              for idx in range(e_phnum):
+                  off = e_phoff + idx * e_phentsize
+                  p_type = struct.unpack_from("<I", raw, off)[0]
+                  if p_type == 1:
+                      loads += 1
+                      p_align = struct.unpack_from("<Q", raw, off + 48)[0]
+                      if p_align < 16384 or (p_align & (p_align - 1)) != 0:
+                          print(f"::error::{label} PT_LOAD #{loads} has p_align={p_align} (< 16384)", file=sys.stderr)
+                          sys.exit(1)
+              if loads == 0:
+                  print(f"::error::{label} has 0 PT_LOAD segments", file=sys.stderr)
+                  sys.exit(1)
+
+          sha_path = Path("core-rust/dist/android/CORE_SDK_ANDROID_SHA256.txt")
+          if not sha_path.is_file():
+              print("::error::Missing core-rust/dist/android/CORE_SDK_ANDROID_SHA256.txt", file=sys.stderr)
+              sys.exit(1)
+          sha_lines = [ln.strip() for ln in sha_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+          if "# target.android_aar=BUILT" not in sha_lines:
+              print("::error::CORE_SDK_ANDROID_SHA256.txt missing # target.android_aar=BUILT", file=sys.stderr)
+              sys.exit(1)
+
+          aar_path = Path("core-rust/dist/android/navi-core.aar")
+          with zipfile.ZipFile(aar_path, "r") as zf:
+              names = set(zf.namelist())
+              req = {"AndroidManifest.xml", "classes.jar", "jni/arm64-v8a/libnavi_core.so", "jni/armeabi-v7a/libnavi_core.so"}
+              if not req.issubset(names) or any(zf.getinfo(r).file_size == 0 for r in req):
+                  print(f"::error::Incomplete navi-core.aar entries: {sorted(names)}", file=sys.stderr)
+                  sys.exit(1)
+              with zipfile.ZipFile(io.BytesIO(zf.read("classes.jar")), "r") as jar:
+                  if not any(i.filename.endswith(".class") and i.file_size > 0 for i in jar.infolist()):
+                      print("::error::navi-core.aar classes.jar contains no .class files", file=sys.stderr)
+                      sys.exit(1)
+              check_elf64_16kb(zf.read("jni/arm64-v8a/libnavi_core.so"), "navi-core.aar:jni/arm64-v8a/libnavi_core.so")
+
+          for manifest_path in (sha_path, Path("core-rust/CORE_SDK_SHA256.txt")):
+              if not manifest_path.is_file():
+                  print(f"::error::Missing manifest: {manifest_path}", file=sys.stderr)
+                  sys.exit(1)
+              entries = [
+                  ln.strip()
+                  for ln in manifest_path.read_text(encoding="utf-8").splitlines()
+                  if ln.strip() and not ln.strip().startswith("#")
+              ]
+              if not entries:
+                  print(f"::error::{manifest_path} contains no checksum entries", file=sys.stderr)
+                  sys.exit(1)
+              seen = set()
+              for ln in entries:
+                  m = re.fullmatch(r"([0-9a-f]{64})  (\S+)", ln)
+                  if not m:
+                      print(f"::error::Malformed checksum entry in {manifest_path}: {ln}", file=sys.stderr)
+                      sys.exit(1)
+                  rel = m.group(2)
+                  if rel.startswith("/") or "\\" in rel or ".." in rel.split("/") or rel in seen:
+                      print(f"::error::Unsafe or duplicate path in {manifest_path}: {rel}", file=sys.stderr)
+                      sys.exit(1)
+                  seen.add(rel)
+          print("[OK] Verified navi-core.aar (2 ABIs, 16 KB ELF64 arm64-v8a alignment & sealed SHA-256 manifests)")
+          PY
+
+      - name: Upload sealed NaviCore Android SDK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: navi-core-android-sdk
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            core-rust/dist/android/navi-core.aar
+            core-rust/dist/android/CORE_SDK_ANDROID_SHA256.txt
+            core-rust/dist/bindings/kotlin/uniffi/navi_core/navi_core.kt
+            core-rust/dist/bindings/swift/navi_core.swift
+            core-rust/dist/bindings/swift/navi_coreFFI.h
+            core-rust/dist/bindings/swift/navi_coreFFI.modulemap
+            core-rust/dist/host/libnavi_core.so
+            core-rust/dist/host/libnavi_core.a
+
+  android-app-build-and-test:
+    name: Android Dual-Flavor Build, Unit Tests & APK Audit (ubuntu-latest)
+    runs-on: ubuntu-latest
+    needs: [rust-android-aar]
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify sealed contracts integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/lock_rules.py --verify-contracts
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Gradle caches & wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ubuntu-gradle-${{ hashFiles('mobile-android/**/*.gradle*', 'mobile-android/gradle/wrapper/gradle-wrapper.properties', 'adapters/**/build.gradle.kts') }}
+          restore-keys: |
+            ubuntu-gradle-
+
+      - name: Download sealed NaviCore Android SDK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: navi-core-android-sdk
+          path: core-rust/dist
+
+      - name: Verify downloaded Android SDK SHA-256 & stage navi-core.aar + host lib
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 core-rust/scripts/package_sdk.py \
+            --verify \
+            --sha-file core-rust/dist/android/CORE_SDK_ANDROID_SHA256.txt
+          grep -Fxq "# target.android_aar=BUILT" core-rust/dist/android/CORE_SDK_ANDROID_SHA256.txt
+          mkdir -p mobile-android/app/build/navi-core/host
+          cp core-rust/dist/android/navi-core.aar mobile-android/app/build/navi-core/navi-core.aar
+          cp core-rust/dist/host/libnavi_core.so mobile-android/app/build/navi-core/host/libnavi_core.so
+          test -s mobile-android/app/build/navi-core/navi-core.aar
+          test -s mobile-android/app/build/navi-core/host/libnavi_core.so
+          echo "[OK] Staged sealed navi-core.aar & host libnavi_core.so into mobile-android/app/build/navi-core/"
+
+      - name: Run Gradle dual-flavor unit tests & assemble APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x mobile-android/gradlew
+          cd mobile-android
+          ./gradlew \
+            :xiaomi-android-xms:testDebugUnitTest \
+            :huawei-wearengine-android:testDebugUnitTest \
+            testPlayStoreDebugUnitTest \
+            testDirectAppGalleryDebugUnitTest \
+            assemblePlayStoreDebug \
+            assembleDirectAppGalleryDebug \
+            -PnaviCoreAar="$PWD/app/build/navi-core/navi-core.aar" \
+            -PnaviCoreHostLibDir="$PWD/app/build/navi-core/host" \
+            --max-workers=4 \
+            --no-daemon
+
+      - name: Audit built APKs (ABI .so, 16 KB alignment & playStore binary compliance)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re, struct, sys, unicodedata, zipfile
+          from pathlib import Path
+
+          PAY_RE = re.compile(
+              r"nhập mã quà tặng|nhập mã kích hoạt|mã kích hoạt|nhập mã chuyển khoản|chuyển khoản|\bvietqr\b",
+              re.IGNORECASE,
+          )
+
+          def check_elf64_16kb(raw: bytes, label: str) -> None:
+              if len(raw) < 64 or raw[:4] != b"\x7fELF" or raw[4] != 2 or raw[5] != 1:
+                  print(f"::error::{label} is not a valid little-endian ELF64 binary", file=sys.stderr)
+                  sys.exit(1)
+              e_phoff = struct.unpack_from("<Q", raw, 32)[0]
+              e_phentsize, e_phnum = struct.unpack_from("<HH", raw, 54)
+              if e_phentsize < 56 or e_phnum == 0 or e_phoff + e_phentsize * e_phnum > len(raw):
+                  print(f"::error::{label} has malformed ELF64 program header table", file=sys.stderr)
+                  sys.exit(1)
+              loads = 0
+              for idx in range(e_phnum):
+                  off = e_phoff + idx * e_phentsize
+                  if struct.unpack_from("<I", raw, off)[0] == 1:
+                      loads += 1
+                      p_align = struct.unpack_from("<Q", raw, off + 48)[0]
+                      if p_align < 16384 or (p_align & (p_align - 1)) != 0:
+                          print(f"::error::{label} PT_LOAD #{loads} has p_align={p_align} (< 16384)", file=sys.stderr)
+                          sys.exit(1)
+              if loads == 0:
+                  print(f"::error::{label} has 0 PT_LOAD segments", file=sys.stderr)
+                  sys.exit(1)
+
+          play_apk = Path("mobile-android/app/build/outputs/apk/playStore/debug/app-playStore-debug.apk")
+          direct_apk = Path("mobile-android/app/build/outputs/apk/directAppGallery/debug/app-directAppGallery-debug.apk")
+          for apk in (play_apk, direct_apk):
+              if not apk.is_file() or apk.stat().st_size == 0:
+                  print(f"::error::Missing or empty APK: {apk}", file=sys.stderr)
+                  sys.exit(1)
+
+          # Mandatory on every build: 0 external-payment strings (UTF-8 & UTF-16LE) inside playStore APK
+          with zipfile.ZipFile(play_apk, "r") as zf:
+              for name in zf.namelist():
+                  raw = zf.read(name)
+                  for text in (
+                      raw.decode("utf-8", errors="ignore"),
+                      raw.decode("utf-16le", errors="ignore"),
+                      raw[1:].decode("utf-16le", errors="ignore"),
+                  ):
+                      m = PAY_RE.search(unicodedata.normalize("NFC", text))
+                      if m:
+                          print(f"::error::playStore APK leaks forbidden payment string {m.group(0)!r} in {name}", file=sys.stderr)
+                          sys.exit(1)
+
+          gradle_text = Path("mobile-android/app/build.gradle.kts").read_text(encoding="utf-8")
+          if "KotlinStub" not in gradle_text:
+              for apk in (play_apk, direct_apk):
+                  with zipfile.ZipFile(apk, "r") as zf:
+                      names = set(zf.namelist())
+                      for abi_so in ("lib/arm64-v8a/libnavi_core.so", "lib/armeabi-v7a/libnavi_core.so"):
+                          if abi_so not in names or zf.getinfo(abi_so).file_size == 0:
+                              print(f"::error::{apk.name} missing required native lib {abi_so}", file=sys.stderr)
+                              sys.exit(1)
+                      check_elf64_16kb(zf.read("lib/arm64-v8a/libnavi_core.so"), f"{apk.name}:lib/arm64-v8a/libnavi_core.so")
+                      for dex in (n for n in names if n.startswith("classes") and n.endswith(".dex")):
+                          if b"vn/navi/core/mock/" in zf.read(dex):
+                              print(f"::error::{apk.name} still bundles vn/navi/core/mock/ in {dex}", file=sys.stderr)
+                              sys.exit(1)
+              print("[PASS] Both APKs embed 16 KB aligned arm64-v8a + armeabi-v7a libnavi_core.so, 0 mock DEX & 0 playStore payment leaks")
+          else:
+              staged_aar = Path("mobile-android/app/build/navi-core/navi-core.aar")
+              with zipfile.ZipFile(staged_aar, "r") as zf:
+                  names = set(zf.namelist())
+                  for req in ("AndroidManifest.xml", "classes.jar", "jni/arm64-v8a/libnavi_core.so", "jni/armeabi-v7a/libnavi_core.so"):
+                      if req not in names or zf.getinfo(req).file_size == 0:
+                          print(f"::error::Staged navi-core.aar missing {req}", file=sys.stderr)
+                          sys.exit(1)
+                  check_elf64_16kb(zf.read("jni/arm64-v8a/libnavi_core.so"), "staged navi-core.aar:jni/arm64-v8a/libnavi_core.so")
+              print("[TRANSITION W2-G0.1] playStore APK has 0 payment leaks & real 16 KB navi-core.aar staged; APK JNI lock activates once W2-A3 removes KotlinStub.")
+          PY
