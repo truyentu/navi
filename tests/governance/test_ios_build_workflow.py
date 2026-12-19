@@ -1,15 +1,17 @@
-"""Verification tests for .github/workflows/ios-build.yml (M1-G1.1 / D-006)."""
+"""Verification tests for .github/workflows/ios-build.yml (M1-G1.1 -> W2-G0.1)."""
 
 from __future__ import annotations
 
 import ast
 import importlib.util
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
 import textwrap
+import zipfile
 from pathlib import Path
 
 from conftest import REPO_ROOT, make_clean_repo, run_gate
@@ -41,16 +43,13 @@ def _read_workflow() -> tuple[bytes, str]:
 
 
 def _extract_run_blocks(text: str) -> list[str]:
-    lines = text.splitlines()
-    blocks: list[str] = []
-    idx = 0
+    lines, blocks, idx = text.splitlines(), [], 0
     while idx < len(lines):
         m = re.match(r"^(\s*)run:\s*(.*)$", lines[idx])
         if not m:
             idx += 1
             continue
-        base_indent = len(m.group(1))
-        tail = m.group(2).strip()
+        base_indent, tail = len(m.group(1)), m.group(2).strip()
         if tail in {"|", "|-", "|+", ">", ">-", ">+"}:
             buf: list[str] = []
             idx += 1
@@ -58,12 +57,10 @@ def _extract_run_blocks(text: str) -> list[str]:
                 line = lines[idx]
                 if line.strip() == "":
                     buf.append("")
-                    idx += 1
-                    continue
-                cur_indent = len(line) - len(line.lstrip(" "))
-                if cur_indent <= base_indent:
+                elif len(line) - len(line.lstrip(" ")) <= base_indent:
                     break
-                buf.append(line)
+                else:
+                    buf.append(line)
                 idx += 1
             blocks.append(textwrap.dedent("\n".join(buf)))
         else:
@@ -75,17 +72,13 @@ def _extract_run_blocks(text: str) -> list[str]:
 def _extract_heredocs(text: str) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     for block in _extract_run_blocks(text):
-        lines = block.splitlines()
-        idx = 0
+        lines, idx = block.splitlines(), 0
         while idx < len(lines):
             m = re.search(r"<<'([A-Z0-9_]+)'\s*$", lines[idx])
             if not m:
                 idx += 1
                 continue
-            marker = m.group(1)
-            body: list[str] = []
-            idx += 1
-            closed = False
+            marker, body, closed, idx = m.group(1), [], False, idx + 1
             while idx < len(lines):
                 if lines[idx] == marker:
                     closed = True
@@ -104,14 +97,22 @@ def _extract_section(text: str, start_re: str, stop_indent: int) -> str:
         if re.match(start_re, line):
             buf = [line]
             for nxt in lines[i + 1 :]:
-                if nxt.strip() == "":
-                    buf.append(nxt)
-                    continue
-                if len(nxt) - len(nxt.lstrip(" ")) <= stop_indent:
+                if nxt.strip() != "" and len(nxt) - len(nxt.lstrip(" ")) <= stop_indent:
                     break
                 buf.append(nxt)
             return "\n".join(buf)
     raise AssertionError(f"Section not found: {start_re}")
+
+
+def _make_zip_bytes(items: dict[str, bytes], symlink_name: str | None = None) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, payload in items.items():
+            info = zipfile.ZipInfo(name)
+            if name == symlink_name:
+                info.external_attr = 0o120777 << 16
+            zf.writestr(info, payload)
+    return buf.getvalue()
 
 
 def test_embedded_heredocs_and_python_snippets_parse_cleanly() -> None:
@@ -119,7 +120,7 @@ def test_embedded_heredocs_and_python_snippets_parse_cleanly() -> None:
     heredocs = _extract_heredocs(text)
     py_docs = [body for marker, body in heredocs if marker == "PY"]
     swift_docs = [body for marker, body in heredocs if marker == "SWIFT"]
-    assert len(py_docs) == 3, f"Expected 3 embedded Python heredocs, got {len(py_docs)}"
+    assert len(py_docs) == 4, f"Expected 4 embedded Python heredocs, got {len(py_docs)}"
     for payload in py_docs:
         ast.parse(payload)
     assert len(swift_docs) == 1 and "import Foundation" in swift_docs[0]
@@ -131,15 +132,15 @@ def test_ios_build_workflow_valid_yaml_least_privilege_and_triggers() -> None:
         assert re.search(rf"^{re.escape(top_key)}", text, re.MULTILINE), f"Missing {top_key}"
 
     run_blocks = _extract_run_blocks(text)
-    assert len(run_blocks) >= 5
+    assert len(run_blocks) >= 8
     for block in run_blocks:
         assert "${{" not in block, "Never interpolate GitHub expressions inside `run:` blocks"
 
-    # Stdlib-enforced checks (always run on ubuntu-latest without PyYAML)
     runs_on_vals = re.findall(r"^\s+runs-on:\s*(\S+)\s*$", text, re.MULTILINE)
     timeouts = [int(v) for v in re.findall(r"^\s+timeout-minutes:\s*(\d+)\s*$", text, re.MULTILINE)]
     assert len(runs_on_vals) >= 2 and all(v == "macos-15" for v in runs_on_vals)
     assert len(timeouts) == len(runs_on_vals) and all(1 <= t <= 30 for t in timeouts)
+    assert re.search(r"^\s+needs:\s*\[rust-ios-xcframework\]\s*$", text, re.MULTILINE)
 
     perm_sec = _extract_section(text, r"^permissions:\s*$", stop_indent=0)
     assert re.search(r"^\s+contents:\s*read\s*$", perm_sec, re.MULTILINE)
@@ -151,8 +152,7 @@ def test_ios_build_workflow_valid_yaml_least_privilege_and_triggers() -> None:
     for branch in ("main", "lane/mobile-ios", "lane/core-rust"):
         assert branch in push_sec, f"Missing push branch: {branch}"
     for req_path in REQUIRED_PATHS:
-        assert req_path in push_sec, f"Missing push path: {req_path}"
-        assert req_path in pr_sec, f"Missing pull_request path: {req_path}"
+        assert req_path in push_sec and req_path in pr_sec, f"Missing trigger path: {req_path}"
 
     if importlib.util.find_spec("yaml") is not None:
         import yaml  # noqa: PLC0415
@@ -162,34 +162,42 @@ def test_ios_build_workflow_valid_yaml_least_privilege_and_triggers() -> None:
         triggers = doc.get("on") if "on" in doc else doc.get(True)
         assert isinstance(triggers, dict) and {"workflow_dispatch", "push", "pull_request"} <= set(triggers)
         jobs = doc.get("jobs")
-        assert isinstance(jobs, dict) and len(jobs) >= 2
+        assert isinstance(jobs, dict) and jobs["ios-app-build-and-test"].get("needs") == ["rust-ios-xcframework"]
         for jid, job in jobs.items():
             assert job.get("runs-on") == "macos-15", f"{jid} must run on macos-15"
             assert isinstance(job.get("timeout-minutes"), int) and job["timeout-minutes"] <= 30
 
 
-def test_ios_build_swiftc_xcode_rust_contracts_and_hygiene() -> None:
+def test_ios_build_wave2_xcframework_packaging_and_hygiene() -> None:
     _, text = _read_workflow()
-
-    # SwiftStub real iOS Simulator SDK library link + runtime smoke (avoids multi-file -emit-object -o trap)
-    assert "scripts/lock_rules.py --verify-contracts" in text
-    assert "-emit-library -o" in text and "-emit-object -o" not in text
-    assert "arm64-apple-ios17.0-simulator" in text
-    assert "contracts/uwp-nav-v1/fixtures/valid" in text and "0xFFFFFFFF" in text
-
-    # Apple Silicon Simulator ad-hoc local signing + dynamic simulator lookup + depth-aware discovery
-    assert '["xcrun", "simctl", "list", "devices", "available", "-j"]' in text
-    assert "CODE_SIGN_IDENTITY=-" in text and "CODE_SIGNING_REQUIRED=NO" in text
-    assert "CODE_SIGNING_ALLOWED=NO" not in text
-    assert "Package.swift" in text and ".xcodeproj" in text and ".xcworkspace" in text
-
-    # Rust iOS cross-compile without hardcoding package name
-    assert "xcodebuild -create-xcframework" in text
-    assert "aarch64-apple-ios" in text and "aarch64-apple-ios-sim" in text
-    assert "--workspace --lib --target aarch64-apple-ios" in text
-    assert "core-rust/uniffi-sdk-producer/Cargo.toml --lib --release" in text
-    assert "if [ -d core-rust ]; then" in text and "CARGO_BUILD_JOBS=4" in text
-
+    for token in (
+        "scripts/lock_rules.py --verify-contracts",
+        "cargo test --manifest-path core-rust/Cargo.toml --workspace -j 4",
+        "core-rust/scripts/package_sdk.py",
+        "--targets ios",
+        "--profile release",
+        "--jobs 4",
+        "--sha-file core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt",
+        "--verify",
+        "# target.ios_xcframework=BUILT",
+        "actions/upload-artifact@v4",
+        "actions/download-artifact@v4",
+        "name: navi-core-ios-sdk",
+        "retention-days: 1",
+        "mobile-ios/build/NaviCore",
+        "Sources/NaviCore/navi_core.swift",
+        "xcodebuild -create-xcframework",
+        "aarch64-apple-ios",
+        "aarch64-apple-ios-sim",
+        "CARGO_BUILD_JOBS=4",
+        "-emit-library -o",
+        "arm64-apple-ios17.0-simulator",
+        '["xcrun", "simctl", "list", "devices", "available", "-j"]',
+        "CODE_SIGN_IDENTITY=-",
+        "CODE_SIGNING_REQUIRED=NO",
+    ):
+        assert token in text, f"Missing required workflow token: {token}"
+    assert "-emit-object -o" not in text and "CODE_SIGNING_ALLOWED=NO" not in text
     assert "Users/brand" not in text and "OneDrive" not in text
     assert "AGPL" not in text and "GPL" not in text
 
@@ -197,36 +205,67 @@ def test_ios_build_swiftc_xcode_rust_contracts_and_hygiene() -> None:
 def test_embedded_fail_closed_scripts_execute_on_tmp_repo(tmp_path: Path) -> None:
     _, text = _read_workflow()
     py_docs = [body for marker, body in _extract_heredocs(text) if marker == "PY"]
-    mobile_script, sha_script = py_docs[1], py_docs[2]
-
-    env = {**os.environ, "SIM_UDID": "00000000-0000-0000-0000-000000000001", "RUNNER_TEMP": str(tmp_path)}
-    empty_repo = tmp_path / "empty_repo"
-    empty_repo.mkdir()
-    ok = subprocess.run([sys.executable, "-c", mobile_script], cwd=empty_repo, env=env, capture_output=True, text=True)
-    assert ok.returncode == 0 and "Wave 1 pending AG-3" in ok.stdout
-
-    orphan_ios = tmp_path / "orphan_ios"
-    (orphan_ios / "adapters/xiaomi-ios-blev2").mkdir(parents=True)
-    (orphan_ios / "adapters/xiaomi-ios-blev2/Ble.swift").write_text("import Foundation\n", encoding="utf-8")
-    fail_ios = subprocess.run([sys.executable, "-c", mobile_script], cwd=orphan_ios, env=env, capture_output=True, text=True)
-    assert fail_ios.returncode == 1 and "fail-closed" in fail_ios.stderr
-
-    sha_repo = tmp_path / "sha_repo"
-    (sha_repo / "core-rust").mkdir(parents=True)
-    sha_file = sha_repo / "core-rust/CORE_SDK_SHA256.txt"
+    sha_script, stage_script, mobile_script = py_docs[0], py_docs[1], py_docs[3]
     good_hash = "a" * 64
-    sha_file.write_text(f"{good_hash}  NaviCore.xcframework.zip\n", encoding="utf-8")
+
+    # 1. Manifest & BUILT status validation
+    sha_repo = tmp_path / "sha_repo"
+    (sha_repo / "core-rust/dist/ios").mkdir(parents=True)
+    ios_sha = sha_repo / "core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt"
+    root_sha = sha_repo / "core-rust/CORE_SDK_SHA256.txt"
+    ios_sha.write_text(f"# target.ios_xcframework=BUILT\n{good_hash}  core-rust/dist/ios/NaviCore.xcframework.zip\n", encoding="utf-8")
+    root_sha.write_text(f"{good_hash}  core-rust/dist/host/navi_core.dll\n", encoding="utf-8")
     assert subprocess.run([sys.executable, "-c", sha_script], cwd=sha_repo, capture_output=True, text=True).returncode == 0
 
-    for bad_content in (
-        "# comments only\n",
-        f"{good_hash}  ../escape.zip\n",
-        f"{good_hash}  /abs/path.zip\n",
-        f"{good_hash}  dup.zip\n{good_hash}  dup.zip\n",
+    ios_sha.write_text(f"# target.ios_xcframework=PENDING_CI_MACOS15\n{good_hash}  core-rust/dist/host/lib.dylib\n", encoding="utf-8")
+    assert subprocess.run([sys.executable, "-c", sha_script], cwd=sha_repo, capture_output=True, text=True).returncode == 1
+
+    ios_sha.write_text(f"# target.ios_xcframework=BUILT\n{good_hash}  ../escape.zip\n", encoding="utf-8")
+    assert subprocess.run([sys.executable, "-c", sha_script], cwd=sha_repo, capture_output=True, text=True).returncode == 1
+
+    # 2. Safe XCFramework staging (happy path + zip-slip + symlink + single-slice fail-closed)
+    stage_repo = tmp_path / "stage_repo"
+    (stage_repo / "core-rust/dist/ios").mkdir(parents=True)
+    (stage_repo / "core-rust/dist/bindings/swift").mkdir(parents=True)
+    (stage_repo / "core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt").write_text("# target.ios_xcframework=BUILT\n", encoding="utf-8")
+    (stage_repo / "core-rust/dist/bindings/swift/navi_core.swift").write_text("public final class NaviCoreSession {}\n", encoding="utf-8")
+    good_zip = _make_zip_bytes({
+        "NaviCore.xcframework/Info.plist": b"<plist/>",
+        "NaviCore.xcframework/ios-arm64/libnavi_core.a": b"!<arch>\nDEV",
+        "NaviCore.xcframework/ios-arm64-simulator/libnavi_core.a": b"!<arch>\nSIM",
+    })
+    (stage_repo / "core-rust/dist/ios/NaviCore.xcframework.zip").write_bytes(good_zip)
+    ok_stage = subprocess.run([sys.executable, "-c", stage_script], cwd=stage_repo, capture_output=True, text=True)
+    assert ok_stage.returncode == 0, ok_stage.stderr
+    assert (stage_repo / "mobile-ios/build/NaviCore/NaviCore.xcframework/Info.plist").is_file()
+    assert (stage_repo / "mobile-ios/build/NaviCore/Sources/NaviCore/navi_core.swift").is_file()
+
+    for bad_zip in (
+        _make_zip_bytes({"../evil.txt": b"boom"}),
+        _make_zip_bytes({"NaviCore.xcframework/link": b"/etc/passwd"}, symlink_name="NaviCore.xcframework/link"),
+        _make_zip_bytes({"NaviCore.xcframework/Info.plist": b"<plist/>", "NaviCore.xcframework/ios-arm64/libnavi_core.a": b"ONE"}),
     ):
-        sha_file.write_text(bad_content, encoding="utf-8")
-        res = subprocess.run([sys.executable, "-c", sha_script], cwd=sha_repo, capture_output=True, text=True)
-        assert res.returncode == 1, f"Expected fail-closed for: {bad_content!r}"
+        (stage_repo / "core-rust/dist/ios/NaviCore.xcframework.zip").write_bytes(bad_zip)
+        bad_res = subprocess.run([sys.executable, "-c", stage_script], cwd=stage_repo, capture_output=True, text=True)
+        assert bad_res.returncode == 1
+
+    # 3. Mobile auto-discovery: ignores mobile-ios/build/, rejects orphan Swift & unwired Package.swift
+    env = {**os.environ, "SIM_UDID": "00000000-0000-0000-0000-000000000001", "RUNNER_TEMP": str(tmp_path)}
+    staged_only = tmp_path / "staged_only"
+    (staged_only / "mobile-ios/build/NaviCore/Sources/NaviCore").mkdir(parents=True)
+    (staged_only / "mobile-ios/build/NaviCore/Sources/NaviCore/navi_core.swift").write_text("// gen\n", encoding="utf-8")
+    assert subprocess.run([sys.executable, "-c", mobile_script], cwd=staged_only, env=env, capture_output=True, text=True).returncode == 0
+
+    orphan = tmp_path / "orphan_ios"
+    (orphan / "adapters/xiaomi-ios-blev2").mkdir(parents=True)
+    (orphan / "adapters/xiaomi-ios-blev2/Ble.swift").write_text("import Foundation\n", encoding="utf-8")
+    assert subprocess.run([sys.executable, "-c", mobile_script], cwd=orphan, env=env, capture_output=True, text=True).returncode == 1
+
+    bad_pkg = tmp_path / "bad_pkg"
+    (bad_pkg / "mobile-ios").mkdir(parents=True)
+    (bad_pkg / "mobile-ios/Package.swift").write_text("// swift-tools-version: 5.9\n// no stub and no xcframework\n", encoding="utf-8")
+    res_pkg = subprocess.run([sys.executable, "-c", mobile_script], cwd=bad_pkg, env=env, capture_output=True, text=True)
+    assert res_pkg.returncode == 1 and "NaviCore.xcframework" in res_pkg.stderr
 
 
 def test_ios_build_workflow_respects_gate_local_lane_scope(tmp_path: Path) -> None:
@@ -239,6 +278,5 @@ def test_ios_build_workflow_respects_gate_local_lane_scope(tmp_path: Path) -> No
 
     code_ag0, report_ag0 = run_gate(repo, ["--lane=AG-0", "--changed-files=.github/workflows/ios-build.yml"])
     assert code_ag0 == 0, report_ag0
-
     code_ag3, report_ag3 = run_gate(repo, ["--lane=AG-3", "--changed-files=.github/workflows/ios-build.yml"])
     assert code_ag3 != 0 and "LaneScopeGate" in report_ag3

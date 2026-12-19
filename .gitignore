@@ -24,11 +24,13 @@ target/
 local.properties
 *.apk
 *.aab
+*.aar
 
 # iOS / Xcode
 *.xcuserdata/
 DerivedData/
 *.ipa
+*.xcframework/
 
 # OS noise
 .DS_Store

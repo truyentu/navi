@@ -47,8 +47,8 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  ios-app-build-and-test:
-    name: iOS SwiftStub & Mobile App (macos-15)
+  rust-ios-xcframework:
+    name: Rust iOS Cross-Compile & NaviCore.xcframework (macos-15)
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -60,6 +60,202 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/lock_rules.py --verify-contracts
+
+      - name: Cache Cargo registry & iOS target artifacts (when Cargo.lock exists)
+        if: hashFiles('core-rust/Cargo.lock') != ''
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            core-rust/target
+          key: macos15-cargo-ios-${{ hashFiles('core-rust/Cargo.lock') }}
+          restore-keys: |
+            macos15-cargo-ios-
+
+      - name: Verify Rust & xcodebuild -create-xcframework toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          xcodebuild -create-xcframework -help >/dev/null
+          command -v rustup
+          command -v cargo
+          rustc --version
+          cargo --version
+          TARGETS="$(rustup target list)"
+          grep -Eq '^aarch64-apple-ios($| )' <<< "$TARGETS"
+          grep -Eq '^aarch64-apple-ios-sim($| )' <<< "$TARGETS"
+          echo "[OK] macos-15 Rust iOS targets & xcodebuild -create-xcframework toolchain ready"
+
+      - name: Test core-rust, cross-compile & seal NaviCore.xcframework (fail-closed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export CARGO_BUILD_JOBS=4
+
+          if [ ! -f core-rust/Cargo.toml ]; then
+            if [ -d core-rust ]; then
+              RS_COUNT="$(find core-rust -type f -name '*.rs' | wc -l | tr -d ' ')"
+            else
+              RS_COUNT=0
+            fi
+            echo "::error::Missing core-rust/Cargo.toml (found ${RS_COUNT:-0} .rs files; fail-closed)."
+            exit 1
+          fi
+
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          cargo test --manifest-path core-rust/Cargo.toml --workspace -j 4
+          python3 -m unittest core-rust/scripts/test_package_sdk.py -v
+          cargo check --manifest-path core-rust/Cargo.toml --workspace --lib --target aarch64-apple-ios
+          cargo check --manifest-path core-rust/Cargo.toml --workspace --lib --target aarch64-apple-ios-sim
+
+          mkdir -p core-rust/dist/ios
+          python3 core-rust/scripts/package_sdk.py \
+            --targets ios \
+            --profile release \
+            --jobs 4 \
+            --sha-file core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt
+          python3 core-rust/scripts/package_sdk.py \
+            --verify \
+            --sha-file core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt
+
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          ios_sha = Path("core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt")
+          if not ios_sha.is_file():
+              print("::error::Missing core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt", file=sys.stderr)
+              sys.exit(1)
+          ios_lines = [ln.strip() for ln in ios_sha.read_text(encoding="utf-8").splitlines() if ln.strip()]
+          if "# target.ios_xcframework=BUILT" not in ios_lines:
+              print("::error::CORE_SDK_IOS_SHA256.txt missing # target.ios_xcframework=BUILT", file=sys.stderr)
+              sys.exit(1)
+
+          for manifest_path in (ios_sha, Path("core-rust/CORE_SDK_SHA256.txt")):
+              if not manifest_path.is_file():
+                  print(f"::error::Missing manifest: {manifest_path}", file=sys.stderr)
+                  sys.exit(1)
+              entries = [
+                  ln.strip()
+                  for ln in manifest_path.read_text(encoding="utf-8").splitlines()
+                  if ln.strip() and not ln.strip().startswith("#")
+              ]
+              if not entries:
+                  print(f"::error::{manifest_path} contains no checksum entries", file=sys.stderr)
+                  sys.exit(1)
+              seen = set()
+              for ln in entries:
+                  m = re.fullmatch(r"([0-9a-f]{64})  (\S+)", ln)
+                  if not m:
+                      print(f"::error::Malformed checksum entry in {manifest_path}: {ln}", file=sys.stderr)
+                      sys.exit(1)
+                  rel = m.group(2)
+                  if rel.startswith("/") or "\\" in rel or ".." in rel.split("/") or rel in seen:
+                      print(f"::error::Unsafe or duplicate path in {manifest_path}: {rel}", file=sys.stderr)
+                      sys.exit(1)
+                  seen.add(rel)
+              print(f"[OK] Validated {len(entries)} entries in {manifest_path}")
+          PY
+
+      - name: Upload sealed NaviCore iOS SDK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: navi-core-ios-sdk
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            core-rust/dist/ios/NaviCore.xcframework.zip
+            core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt
+            core-rust/dist/bindings/swift/navi_core.swift
+            core-rust/dist/bindings/swift/navi_coreFFI.h
+            core-rust/dist/bindings/swift/navi_coreFFI.modulemap
+            core-rust/dist/bindings/kotlin/uniffi/navi_core/navi_core.kt
+            core-rust/dist/host/libnavi_core.dylib
+            core-rust/dist/host/libnavi_core.a
+
+  ios-app-build-and-test:
+    name: iOS Mobile App & Sealed NaviCore SDK (macos-15)
+    runs-on: macos-15
+    needs: [rust-ios-xcframework]
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify sealed contracts integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/lock_rules.py --verify-contracts
+
+      - name: Download sealed NaviCore iOS SDK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: navi-core-ios-sdk
+          path: core-rust/dist
+
+      - name: Verify downloaded iOS SDK SHA-256 & stage mobile-ios/build/NaviCore
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 core-rust/scripts/package_sdk.py \
+            --verify \
+            --sha-file core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt
+          python3 - <<'PY'
+          import shutil, stat, sys, zipfile
+          from pathlib import Path
+
+          root = Path.cwd().resolve()
+          sha_path = root / "core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt"
+          lines = [ln.strip() for ln in sha_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+          if "# target.ios_xcframework=BUILT" not in lines:
+              print("::error::Downloaded iOS SDK manifest is not BUILT", file=sys.stderr)
+              sys.exit(1)
+
+          zip_path = root / "core-rust/dist/ios/NaviCore.xcframework.zip"
+          swift_src = root / "core-rust/dist/bindings/swift/navi_core.swift"
+          stage_dir = root / "mobile-ios/build/NaviCore"
+          if stage_dir.exists():
+              shutil.rmtree(stage_dir)
+          stage_dir.mkdir(parents=True, exist_ok=True)
+
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              for info in zf.infolist():
+                  name = info.filename
+                  if not name or name.startswith("/") or "\\" in name or ".." in name.split("/"):
+                      print(f"::error::Unsafe zip entry rejected: {name}", file=sys.stderr)
+                      sys.exit(1)
+                  if stat.S_ISLNK(info.external_attr >> 16):
+                      print(f"::error::Symlink zip entry rejected: {name}", file=sys.stderr)
+                      sys.exit(1)
+                  dest = (stage_dir / name).resolve()
+                  if not dest.is_relative_to(stage_dir.resolve()):
+                      print(f"::error::Zip entry escapes stage dir: {name}", file=sys.stderr)
+                      sys.exit(1)
+                  if info.is_dir():
+                      dest.mkdir(parents=True, exist_ok=True)
+                  else:
+                      dest.parent.mkdir(parents=True, exist_ok=True)
+                      dest.write_bytes(zf.read(info.filename))
+
+          xcfw_dir = stage_dir / "NaviCore.xcframework"
+          libs = [p for p in xcfw_dir.rglob("*.a") if p.is_file() and p.stat().st_size > 0]
+          if not (xcfw_dir / "Info.plist").is_file() or len(libs) < 2:
+              print("::error::Staged NaviCore.xcframework missing Info.plist or 2 static slices", file=sys.stderr)
+              sys.exit(1)
+
+          swift_dst = stage_dir / "Sources/NaviCore/navi_core.swift"
+          swift_dst.parent.mkdir(parents=True, exist_ok=True)
+          shutil.copy2(swift_src, swift_dst)
+          if not swift_dst.is_file() or swift_dst.stat().st_size == 0:
+              print("::error::Staged navi_core.swift missing or empty", file=sys.stderr)
+              sys.exit(1)
+          print(f"[OK] Staged NaviCore.xcframework ({len(libs)} static slices) + navi_core.swift into mobile-ios/build/NaviCore")
+          PY
 
       - name: Verify macOS 15 Xcode toolchain & resolve iOS Simulator
         shell: bash
@@ -104,10 +300,15 @@ jobs:
           print(f"[OK] Selected Simulator: {chosen['name']} ({udid}) on {rt}")
           PY
 
-      - name: Compile SwiftStub against iOS 17 Simulator SDK & run runtime smoke test
+      - name: Compile SwiftStub against iOS 17 Simulator SDK (Stage 2A transition guard)
         shell: bash
         run: |
           set -euo pipefail
+          if [ -f mobile-ios/Package.swift ] && ! grep -q 'NaviCoreStub' mobile-ios/Package.swift; then
+            echo "[INFO] NaviCoreStub removed from mobile-ios/Package.swift (W2-I2 active); real NaviCore.xcframework verified."
+            exit 0
+          fi
+
           swiftc -swift-version 5 -parse-as-library \
             -module-name NaviCoreMock \
             -sdk "$IPHONESIM_SDK" \
@@ -179,7 +380,7 @@ jobs:
               // expected
           }
 
-          print("[PASS] SwiftStub smoke verified (7/7 valid UWP, 3/3 invalid envelope, VN norm, FSM & BLE guard)")
+          print("[PASS] SwiftStub smoke verified (Stage 2A transition until W2-I2)")
           SWIFT
 
           swiftc -swift-version 5 \
@@ -207,7 +408,7 @@ jobs:
               if not base.is_dir():
                   continue
               for p in base.rglob("*.swift"):
-                  if not any(part in {".build", ".swiftpm", "DerivedData"} for part in p.parts):
+                  if not any(part in {".build", ".swiftpm", "DerivedData", "build"} for part in p.parts):
                       swift_files.append(p)
 
           by_depth = lambda p: (len(p.parts), str(p))
@@ -244,8 +445,21 @@ jobs:
                       file=sys.stderr,
                   )
                   sys.exit(1)
-              print("[INFO] mobile-ios/ not yet populated (Wave 1 pending AG-3); SwiftStub iOS SDK verified.")
+              print("[INFO] mobile-ios/ not yet populated; staged NaviCore.xcframework verified.")
               sys.exit(0)
+
+          pkg_file = ios_dir / "Package.swift"
+          if pkg_file.is_file():
+              pkg_text = pkg_file.read_text(encoding="utf-8")
+              if "NaviCoreStub" not in pkg_text:
+                  if "build/NaviCore/NaviCore.xcframework" not in pkg_text:
+                      print("::error::Package.swift removed NaviCoreStub without wiring build/NaviCore/NaviCore.xcframework", file=sys.stderr)
+                      sys.exit(1)
+                  if not (ios_dir / "build/NaviCore/NaviCore.xcframework/Info.plist").is_file():
+                      print("::error::Missing staged mobile-ios/build/NaviCore/NaviCore.xcframework/Info.plist", file=sys.stderr)
+                      sys.exit(1)
+              else:
+                  print("[TRANSITION W2-G0.1] NaviCoreStub still active in mobile-ios/Package.swift (until W2-I2 / W2-G0.2).")
 
           cwd = root
           list_cmd = ["xcodebuild", "-list", "-json"]
@@ -283,95 +497,3 @@ jobs:
           print(f"[INFO] Running: {' '.join(test_cmd)} (cwd={cwd})")
           subprocess.run(test_cmd, cwd=cwd, check=True)
           PY
-
-  rust-ios-xcframework:
-    name: Rust iOS Cross-Compile & XCFramework Toolchain (macos-15)
-    runs-on: macos-15
-    timeout-minutes: 25
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Cache Cargo registry & iOS target artifacts (when Cargo.lock exists)
-        if: hashFiles('core-rust/Cargo.lock') != ''
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            core-rust/target
-          key: macos15-cargo-ios-${{ hashFiles('core-rust/Cargo.lock') }}
-          restore-keys: |
-            macos15-cargo-ios-
-
-      - name: Verify Rust & xcodebuild -create-xcframework toolchain
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PATH="$HOME/.cargo/bin:$PATH"
-          xcodebuild -create-xcframework -help >/dev/null
-          command -v rustup
-          command -v cargo
-          rustc --version
-          cargo --version
-          TARGETS="$(rustup target list)"
-          grep -Eq '^aarch64-apple-ios($| )' <<< "$TARGETS"
-          grep -Eq '^aarch64-apple-ios-sim($| )' <<< "$TARGETS"
-          echo "[OK] macos-15 Rust iOS targets & xcodebuild -create-xcframework toolchain ready"
-
-      - name: Cross-check core-rust for Apple iOS targets (fail-closed)
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PATH="$HOME/.cargo/bin:$PATH"
-          export CARGO_BUILD_JOBS=4
-
-          if [ -f core-rust/Cargo.toml ]; then
-            rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-            cargo check --manifest-path core-rust/Cargo.toml --workspace --lib --target aarch64-apple-ios
-            cargo check --manifest-path core-rust/Cargo.toml --workspace --lib --target aarch64-apple-ios-sim
-            if [ -f core-rust/uniffi-sdk-producer/Cargo.toml ]; then
-              cargo build --manifest-path core-rust/uniffi-sdk-producer/Cargo.toml --lib --release --target aarch64-apple-ios
-              cargo build --manifest-path core-rust/uniffi-sdk-producer/Cargo.toml --lib --release --target aarch64-apple-ios-sim
-            fi
-          else
-            if [ -d core-rust ]; then
-              RS_COUNT="$(find core-rust -type f -name '*.rs' | wc -l | tr -d ' ')"
-            else
-              RS_COUNT=0
-            fi
-            if [ "${RS_COUNT:-0}" -gt 0 ]; then
-              echo "::error::Found ${RS_COUNT} .rs file(s) under core-rust/ without core-rust/Cargo.toml (fail-closed)."
-              exit 1
-            fi
-            echo "[INFO] core-rust/ not yet populated (Wave 1 pending AG-2); macos-15 XCFramework toolchain ready."
-          fi
-
-          if [ -f core-rust/CORE_SDK_SHA256.txt ]; then
-          python3 - <<'PY'
-          import re, sys
-          from pathlib import Path
-
-          lines = [
-              ln.strip()
-              for ln in Path("core-rust/CORE_SDK_SHA256.txt").read_text(encoding="utf-8").splitlines()
-              if ln.strip() and not ln.strip().startswith("#")
-          ]
-          if not lines:
-              print("::error::core-rust/CORE_SDK_SHA256.txt contains no checksum entries", file=sys.stderr)
-              sys.exit(1)
-          seen = set()
-          for ln in lines:
-              m = re.fullmatch(r"([0-9a-f]{64})  (\S+)", ln)
-              if not m:
-                  print(f"::error::Malformed CORE_SDK_SHA256 entry: {ln}", file=sys.stderr)
-                  sys.exit(1)
-              rel = m.group(2)
-              if rel.startswith("/") or "\\" in rel or ".." in rel.split("/") or rel in seen:
-                  print(f"::error::Unsafe or duplicate CORE_SDK_SHA256 path: {rel}", file=sys.stderr)
-                  sys.exit(1)
-              seen.add(rel)
-          print(f"[OK] Validated {len(lines)} CORE_SDK_SHA256.txt entries")
-          PY
-          fi
