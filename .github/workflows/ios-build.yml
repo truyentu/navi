@@ -226,7 +226,13 @@ jobs:
           with zipfile.ZipFile(zip_path, "r") as zf:
               for info in zf.infolist():
                   name = info.filename
-                  if not name or name.startswith("/") or "\\" in name or ".." in name.split("/"):
+                  if (
+                      not name
+                      or name.startswith("/")
+                      or "\\" in name
+                      or ".." in name.split("/")
+                      or (name != "NaviCore.xcframework" and not name.startswith("NaviCore.xcframework/"))
+                  ):
                       print(f"::error::Unsafe zip entry rejected: {name}", file=sys.stderr)
                       sys.exit(1)
                   if stat.S_ISLNK(info.external_attr >> 16):
@@ -244,9 +250,16 @@ jobs:
 
           xcfw_dir = stage_dir / "NaviCore.xcframework"
           libs = [p for p in xcfw_dir.rglob("*.a") if p.is_file() and p.stat().st_size > 0]
-          if not (xcfw_dir / "Info.plist").is_file() or len(libs) < 2:
-              print("::error::Staged NaviCore.xcframework missing Info.plist or 2 static slices", file=sys.stderr)
+          slice_dirs = sorted({p.parent for p in libs})
+          if not (xcfw_dir / "Info.plist").is_file() or len(slice_dirs) < 2:
+              print("::error::Staged NaviCore.xcframework missing Info.plist or 2 distinct static slices", file=sys.stderr)
               sys.exit(1)
+          for sdir in slice_dirs:
+              for hdr in ("Headers/module.modulemap", "Headers/navi_coreFFI.h"):
+                  hp = sdir / hdr
+                  if not hp.is_file() or hp.stat().st_size == 0:
+                      print(f"::error::Staged XCFramework slice {sdir.name} missing {hdr}", file=sys.stderr)
+                      sys.exit(1)
 
           swift_dst = stage_dir / "Sources/NaviCore/navi_core.swift"
           swift_dst.parent.mkdir(parents=True, exist_ok=True)
@@ -304,7 +317,57 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ -f mobile-ios/Package.swift ] && ! grep -q 'NaviCoreStub' mobile-ios/Package.swift; then
+          HAS_STUB="$(python3 - <<'PY'
+          from pathlib import Path
+
+          def strip_swift_comments(src: str) -> str:
+              out, i, n = [], 0, len(src)
+              while i < n:
+                  ch, nxt = src[i], (src[i + 1] if i + 1 < n else "")
+                  if ch == '"':
+                      delim = '"""' if src[i : i + 3] == '"""' else '"'
+                      out.append(delim)
+                      i += len(delim)
+                      while i < n and src[i : i + len(delim)] != delim:
+                          if src[i] == "\\" and i + 1 < n:
+                              out.append(src[i : i + 2])
+                              i += 2
+                          else:
+                              out.append(src[i])
+                              i += 1
+                      if i < n:
+                          out.append(delim)
+                          i += len(delim)
+                  elif ch == "/" and nxt == "/":
+                      i += 2
+                      while i < n and src[i] != "\n":
+                          i += 1
+                  elif ch == "/" and nxt == "*":
+                      depth, i = 1, i + 2
+                      while i < n and depth > 0:
+                          if src[i : i + 2] == "/*":
+                              depth += 1
+                              i += 2
+                          elif src[i : i + 2] == "*/":
+                              depth -= 1
+                              i += 2
+                          else:
+                              i += 1
+                      out.append(" ")
+                  else:
+                      out.append(ch)
+                      i += 1
+              return "".join(out)
+
+          pkg = Path("mobile-ios/Package.swift")
+          if not pkg.is_file():
+              print("yes")
+          else:
+              code = strip_swift_comments(pkg.read_text(encoding="utf-8"))
+              print("yes" if "NaviCoreStub" in code else "no")
+          PY
+          )"
+          if [ "$HAS_STUB" = "no" ]; then
             echo "[INFO] NaviCoreStub removed from mobile-ios/Package.swift (W2-I2 active); real NaviCore.xcframework verified."
             exit 0
           fi
@@ -448,15 +511,61 @@ jobs:
               print("[INFO] mobile-ios/ not yet populated; staged NaviCore.xcframework verified.")
               sys.exit(0)
 
+          def strip_swift_comments(src: str) -> str:
+              out, i, n = [], 0, len(src)
+              while i < n:
+                  ch, nxt = src[i], (src[i + 1] if i + 1 < n else "")
+                  if ch == '"':
+                      delim = '"""' if src[i : i + 3] == '"""' else '"'
+                      out.append(delim)
+                      i += len(delim)
+                      while i < n and src[i : i + len(delim)] != delim:
+                          if src[i] == "\\" and i + 1 < n:
+                              out.append(src[i : i + 2])
+                              i += 2
+                          else:
+                              out.append(src[i])
+                              i += 1
+                      if i < n:
+                          out.append(delim)
+                          i += len(delim)
+                  elif ch == "/" and nxt == "/":
+                      i += 2
+                      while i < n and src[i] != "\n":
+                          i += 1
+                  elif ch == "/" and nxt == "*":
+                      depth, i = 1, i + 2
+                      while i < n and depth > 0:
+                          if src[i : i + 2] == "/*":
+                              depth += 1
+                              i += 2
+                          elif src[i : i + 2] == "*/":
+                              depth -= 1
+                              i += 2
+                          else:
+                              i += 1
+                      out.append(" ")
+                  else:
+                      out.append(ch)
+                      i += 1
+              return "".join(out)
+
           pkg_file = ios_dir / "Package.swift"
           if pkg_file.is_file():
-              pkg_text = pkg_file.read_text(encoding="utf-8")
-              if "NaviCoreStub" not in pkg_text:
-                  if "build/NaviCore/NaviCore.xcframework" not in pkg_text:
+              pkg_code = strip_swift_comments(pkg_file.read_text(encoding="utf-8"))
+              if "NaviCoreStub" not in pkg_code:
+                  if "build/NaviCore/NaviCore.xcframework" not in pkg_code:
                       print("::error::Package.swift removed NaviCoreStub without wiring build/NaviCore/NaviCore.xcframework", file=sys.stderr)
+                      sys.exit(1)
+                  if "build/NaviCore/Sources/NaviCore" not in pkg_code:
+                      print("::error::Package.swift removed NaviCoreStub without wiring build/NaviCore/Sources/NaviCore", file=sys.stderr)
                       sys.exit(1)
                   if not (ios_dir / "build/NaviCore/NaviCore.xcframework/Info.plist").is_file():
                       print("::error::Missing staged mobile-ios/build/NaviCore/NaviCore.xcframework/Info.plist", file=sys.stderr)
+                      sys.exit(1)
+                  swift_staged = ios_dir / "build/NaviCore/Sources/NaviCore/navi_core.swift"
+                  if not swift_staged.is_file() or swift_staged.stat().st_size == 0:
+                      print("::error::Missing staged mobile-ios/build/NaviCore/Sources/NaviCore/navi_core.swift", file=sys.stderr)
                       sys.exit(1)
               else:
                   print("[TRANSITION W2-G0.1] NaviCoreStub still active in mobile-ios/Package.swift (until W2-I2 / W2-G0.2).")

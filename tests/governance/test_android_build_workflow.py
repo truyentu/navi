@@ -43,15 +43,23 @@ def _read_workflow() -> tuple[bytes, str]:
     return raw, text
 
 
-def _make_elf64(p_align: int) -> bytes:
+def _make_elf64(p_align: int, e_machine: int = 183) -> bytes:
     ehdr = bytearray(64)
     ehdr[0:6] = b"\x7fELF\x02\x01"
+    struct.pack_into("<H", ehdr, 18, e_machine)
     struct.pack_into("<Q", ehdr, 32, 64)
     struct.pack_into("<HH", ehdr, 54, 56, 1)
     phdr = bytearray(56)
     struct.pack_into("<I", phdr, 0, 1)  # PT_LOAD
     struct.pack_into("<Q", phdr, 48, p_align)
     return bytes(ehdr + phdr)
+
+
+def _make_elf32(e_machine: int = 40) -> bytes:
+    ehdr = bytearray(52)
+    ehdr[0:6] = b"\x7fELF\x01\x01"
+    struct.pack_into("<H", ehdr, 18, e_machine)
+    return bytes(ehdr)
 
 
 def _make_zip_bytes(items: dict[str, bytes]) -> bytes:
@@ -64,10 +72,13 @@ def _make_zip_bytes(items: dict[str, bytes]) -> bytes:
 
 def test_embedded_python_heredocs_parse_cleanly() -> None:
     _, text = _read_workflow()
-    py_docs = [body for marker, body in _extract_heredocs(text) if marker == "PY"]
+    heredocs = _extract_heredocs(text)
+    py_docs = [body for marker, body in heredocs if marker == "PY"]
+    shim_docs = [body for marker, body in heredocs if marker == "SHIM"]
     assert len(py_docs) == 2, f"Expected 2 embedded Python heredocs, got {len(py_docs)}"
     for payload in py_docs:
         ast.parse(payload)
+    assert len(shim_docs) == 1 and "--manifest-path=" in shim_docs[0]
 
 
 def test_android_build_workflow_valid_yaml_least_privilege_and_triggers() -> None:
@@ -150,6 +161,8 @@ def test_android_build_toolchain_16kb_flags_and_gradle_tasks() -> None:
     ):
         assert token in text, f"Missing required workflow token: {token}"
     assert not re.search(r"(?<!install )cargo-ndk --version", text)
+    assert "continue-on-error" not in text
+    assert text.index("Assemble dual-flavor APKs") < text.index("Audit built APKs") < text.index("Run Gradle dual-flavor & adapter unit tests")
     assert "Users/brand" not in text and "OneDrive" not in text
     assert "AGPL" not in text and "GPL" not in text
 
@@ -159,9 +172,10 @@ def test_embedded_aar_and_apk_audit_scripts_execute_on_tmp_repo(tmp_path: Path) 
     aar_script, apk_script = [body for marker, body in _extract_heredocs(text) if marker == "PY"]
     good_hash = "b" * 64
     classes_jar = _make_zip_bytes({"uniffi/navi_core/NaviCoreKt.class": b"\xca\xfe\xba\xbe"})
-    elf_16k, elf_4k = _make_elf64(16384), _make_elf64(4096)
+    elf_16k, elf_4k, elf_x64 = _make_elf64(16384, 183), _make_elf64(4096, 183), _make_elf64(16384, 62)
+    elf_arm32, elf_x86 = _make_elf32(40), _make_elf32(3)
 
-    # 1. AAR & 16 KB ELF64 alignment check
+    # 1. AAR: 16 KB AArch64 + ARM32 ELF validation
     aar_repo = tmp_path / "aar_repo"
     (aar_repo / "core-rust/dist/android").mkdir(parents=True)
     aar_file = aar_repo / "core-rust/dist/android/navi-core.aar"
@@ -170,22 +184,22 @@ def test_embedded_aar_and_apk_audit_scripts_execute_on_tmp_repo(tmp_path: Path) 
     and_sha.write_text(f"# target.android_aar=BUILT\n{good_hash}  core-rust/dist/android/navi-core.aar\n", encoding="utf-8")
     root_sha.write_text(f"{good_hash}  core-rust/dist/host/libnavi_core.so\n", encoding="utf-8")
     valid_aar = _make_zip_bytes({
-        "AndroidManifest.xml": b"<manifest/>",
-        "classes.jar": classes_jar,
-        "jni/arm64-v8a/libnavi_core.so": elf_16k,
-        "jni/armeabi-v7a/libnavi_core.so": b"\x7fELF32",
+        "AndroidManifest.xml": b"<manifest/>", "classes.jar": classes_jar,
+        "jni/arm64-v8a/libnavi_core.so": elf_16k, "jni/armeabi-v7a/libnavi_core.so": elf_arm32,
     })
     aar_file.write_bytes(valid_aar)
     assert subprocess.run([sys.executable, "-c", aar_script], cwd=aar_repo, capture_output=True, text=True).returncode == 0
+    for arm64_b, arm32_b, err_tok in (
+        (elf_4k, elf_arm32, "16384"), (elf_x64, elf_arm32, "183"), (elf_16k, elf_x86, "40"),
+    ):
+        aar_file.write_bytes(_make_zip_bytes({
+            "AndroidManifest.xml": b"<manifest/>", "classes.jar": classes_jar,
+            "jni/arm64-v8a/libnavi_core.so": arm64_b, "jni/armeabi-v7a/libnavi_core.so": arm32_b,
+        }))
+        res = subprocess.run([sys.executable, "-c", aar_script], cwd=aar_repo, capture_output=True, text=True)
+        assert res.returncode == 1 and err_tok in res.stderr
 
-    aar_file.write_bytes(_make_zip_bytes({
-        "AndroidManifest.xml": b"<manifest/>", "classes.jar": classes_jar,
-        "jni/arm64-v8a/libnavi_core.so": elf_4k, "jni/armeabi-v7a/libnavi_core.so": b"\x7fELF32",
-    }))
-    bad_4k = subprocess.run([sys.executable, "-c", aar_script], cwd=aar_repo, capture_output=True, text=True)
-    assert bad_4k.returncode == 1 and "16384" in bad_4k.stderr
-
-    # 2. APK audit: Stage 2A transition + real-AAR fail-closed + UTF-8/UTF-16LE payment scan
+    # 2. APK audit: Stage 2A transition + payment/DEX leak + Kotlin comment-bypass resistance
     apk_repo = tmp_path / "apk_repo"
     play_apk = apk_repo / "mobile-android/app/build/outputs/apk/playStore/debug/app-playStore-debug.apk"
     direct_apk = apk_repo / "mobile-android/app/build/outputs/apk/directAppGallery/debug/app-directAppGallery-debug.apk"
@@ -194,35 +208,40 @@ def test_embedded_aar_and_apk_audit_scripts_execute_on_tmp_repo(tmp_path: Path) 
     for p in (play_apk, direct_apk, staged_aar, gradle_kts):
         p.parent.mkdir(parents=True, exist_ok=True)
     staged_aar.write_bytes(valid_aar)
-    gradle_kts.write_text('java.srcDirs("../../sim-mock/navi-mock-core/KotlinStub")\n', encoding="utf-8")
+    gradle_kts.write_text('val u = "https://api.navi.vn"\njava.srcDirs("../../sim-mock/navi-mock-core/KotlinStub")\n', encoding="utf-8")
     play_apk.write_bytes(_make_zip_bytes({"classes.dex": b"dex\n035\x00vn/navi/NaviApp", "resources.arsc": b"Navi PlayStore"}))
     direct_apk.write_bytes(_make_zip_bytes({"classes.dex": b"dex\n035\x00VietQR ok on direct"}))
     assert subprocess.run([sys.executable, "-c", apk_script], cwd=apk_repo, capture_output=True, text=True).returncode == 0
 
     for payload in (
-        b"header VietQR footer",
+        b"header VietQR footer", b"navi_pro_direct_vietqr",
         "Thanh toán Chuyển khoản".encode("utf-16le"),
         b"\x00" + "Nhập mã kích hoạt".encode("utf-16le"),
         unicodedata.normalize("NFD", "Nhập mã chuyển khoản").encode("utf-8"),
     ):
-        play_apk.write_bytes(_make_zip_bytes({"resources.arsc": payload}))
+        play_apk.write_bytes(_make_zip_bytes({"classes.dex": b"dex\n035", "resources.arsc": payload}))
         leak = subprocess.run([sys.executable, "-c", apk_script], cwd=apk_repo, capture_output=True, text=True)
         assert leak.returncode == 1 and "forbidden payment" in leak.stderr
 
-    gradle_kts.write_text('implementation(files("build/navi-core/navi-core.aar"))\n', encoding="utf-8")
+    play_apk.write_bytes(_make_zip_bytes({"classes.dex": b"Lvn/navi/features/billing/DirectAppGalleryBillingProvider;"}))
+    assert subprocess.run([sys.executable, "-c", apk_script], cwd=apk_repo, capture_output=True, text=True).returncode == 1
+
+    # Comment mentioning KotlinStub MUST NOT bypass real-AAR APK lock!
+    gradle_kts.write_text('// Removed KotlinStub in W2-A3\n/* /* KotlinStub */ */\nimplementation(files("build/navi-core/navi-core.aar"))\n', encoding="utf-8")
     real_apk = _make_zip_bytes({
         "classes.dex": b"dex\n035\x00uniffi/navi_core/NaviCoreSession",
-        "lib/arm64-v8a/libnavi_core.so": elf_16k,
-        "lib/armeabi-v7a/libnavi_core.so": b"\x7fELF32",
+        "lib/arm64-v8a/libnavi_core.so": elf_16k, "lib/armeabi-v7a/libnavi_core.so": elf_arm32,
     })
     play_apk.write_bytes(real_apk)
     direct_apk.write_bytes(real_apk)
     assert subprocess.run([sys.executable, "-c", apk_script], cwd=apk_repo, capture_output=True, text=True).returncode == 0
 
     for bad_apk, err_tok in (
+        (_make_zip_bytes({"resources.arsc": b"no dex"}), "classes*.dex"),
         (_make_zip_bytes({"classes.dex": b"ok", "lib/arm64-v8a/libnavi_core.so": elf_16k}), "armeabi-v7a"),
-        (_make_zip_bytes({"classes.dex": b"ok", "lib/arm64-v8a/libnavi_core.so": elf_4k, "lib/armeabi-v7a/libnavi_core.so": b"32"}), "16384"),
-        (_make_zip_bytes({"classes.dex": b"vn/navi/core/mock/Stub", "lib/arm64-v8a/libnavi_core.so": elf_16k, "lib/armeabi-v7a/libnavi_core.so": b"32"}), "vn/navi/core/mock/"),
+        (_make_zip_bytes({"classes.dex": b"ok", "lib/arm64-v8a/libnavi_core.so": elf_4k, "lib/armeabi-v7a/libnavi_core.so": elf_arm32}), "16384"),
+        (_make_zip_bytes({"classes.dex": b"ok", "lib/arm64-v8a/libnavi_core.so": elf_16k, "lib/armeabi-v7a/libnavi_core.so": b"not-elf"}), "ELF32"),
+        (_make_zip_bytes({"classes.dex": b"vn/navi/core/mock/Stub", "lib/arm64-v8a/libnavi_core.so": elf_16k, "lib/armeabi-v7a/libnavi_core.so": elf_arm32}), "vn/navi/core/mock/"),
     ):
         play_apk.write_bytes(bad_apk)
         res = subprocess.run([sys.executable, "-c", apk_script], cwd=apk_repo, capture_output=True, text=True)

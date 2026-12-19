@@ -162,6 +162,12 @@ jobs:
             if [ "$prev" = "--manifest-path" ] && [ -f "$arg" ]; then
               cd "$(dirname "$arg")"
               break
+            elif [[ "$arg" == --manifest-path=* ]]; then
+              mp="${arg#--manifest-path=}"
+              if [ -f "$mp" ]; then
+                cd "$(dirname "$mp")"
+                break
+              fi
             fi
             prev="$arg"
           done
@@ -184,9 +190,13 @@ jobs:
           import io, re, struct, sys, zipfile
           from pathlib import Path
 
-          def check_elf64_16kb(raw: bytes, label: str) -> None:
-              if len(raw) < 64 or raw[:4] != b"\x7fELF" or raw[4] != 2 or raw[5] != 1:
+          def check_elf64_arm64_16kb(raw: bytes, label: str) -> None:
+              if len(raw) < 64 or raw[:6] != b"\x7fELF\x02\x01":
                   print(f"::error::{label} is not a valid little-endian ELF64 binary", file=sys.stderr)
+                  sys.exit(1)
+              e_machine = struct.unpack_from("<H", raw, 18)[0]
+              if e_machine != 183:
+                  print(f"::error::{label} has unexpected ELF64 e_machine={e_machine} (expected 183 AArch64)", file=sys.stderr)
                   sys.exit(1)
               e_phoff = struct.unpack_from("<Q", raw, 32)[0]
               e_phentsize, e_phnum = struct.unpack_from("<HH", raw, 54)
@@ -205,6 +215,15 @@ jobs:
                           sys.exit(1)
               if loads == 0:
                   print(f"::error::{label} has 0 PT_LOAD segments", file=sys.stderr)
+                  sys.exit(1)
+
+          def check_elf32_arm(raw: bytes, label: str) -> None:
+              if len(raw) < 52 or raw[:6] != b"\x7fELF\x01\x01":
+                  print(f"::error::{label} is not a valid little-endian ELF32 binary", file=sys.stderr)
+                  sys.exit(1)
+              e_machine = struct.unpack_from("<H", raw, 18)[0]
+              if e_machine != 40:
+                  print(f"::error::{label} has unexpected ELF32 e_machine={e_machine} (expected 40 ARM)", file=sys.stderr)
                   sys.exit(1)
 
           sha_path = Path("core-rust/dist/android/CORE_SDK_ANDROID_SHA256.txt")
@@ -227,7 +246,8 @@ jobs:
                   if not any(i.filename.endswith(".class") and i.file_size > 0 for i in jar.infolist()):
                       print("::error::navi-core.aar classes.jar contains no .class files", file=sys.stderr)
                       sys.exit(1)
-              check_elf64_16kb(zf.read("jni/arm64-v8a/libnavi_core.so"), "navi-core.aar:jni/arm64-v8a/libnavi_core.so")
+              check_elf64_arm64_16kb(zf.read("jni/arm64-v8a/libnavi_core.so"), "navi-core.aar:jni/arm64-v8a/libnavi_core.so")
+              check_elf32_arm(zf.read("jni/armeabi-v7a/libnavi_core.so"), "navi-core.aar:jni/armeabi-v7a/libnavi_core.so")
 
           for manifest_path in (sha_path, Path("core-rust/CORE_SDK_SHA256.txt")):
               if not manifest_path.is_file():
@@ -323,17 +343,13 @@ jobs:
           test -s mobile-android/app/build/navi-core/host/libnavi_core.so
           echo "[OK] Staged sealed navi-core.aar & host libnavi_core.so into mobile-android/app/build/navi-core/"
 
-      - name: Run Gradle dual-flavor unit tests & assemble APKs
+      - name: Assemble dual-flavor APKs (playStore & directAppGallery)
         shell: bash
         run: |
           set -euo pipefail
           chmod +x mobile-android/gradlew
           cd mobile-android
           ./gradlew \
-            :xiaomi-android-xms:testDebugUnitTest \
-            :huawei-wearengine-android:testDebugUnitTest \
-            testPlayStoreDebugUnitTest \
-            testDirectAppGalleryDebugUnitTest \
             assemblePlayStoreDebug \
             assembleDirectAppGalleryDebug \
             -PnaviCoreAar="$PWD/app/build/navi-core/navi-core.aar" \
@@ -350,13 +366,66 @@ jobs:
           from pathlib import Path
 
           PAY_RE = re.compile(
-              r"nhập mã quà tặng|nhập mã kích hoạt|mã kích hoạt|nhập mã chuyển khoản|chuyển khoản|\bvietqr\b",
+              r"nhập mã quà tặng|nhập mã kích hoạt|mã kích hoạt|nhập mã chuyển khoản|chuyển khoản|vietqr",
               re.IGNORECASE,
           )
+          TEXT_RUN_RE = re.compile(r"[\x20-\x7e\u00c0-\u024f\u0300-\u036f\u1e00-\u1eff]{6,}")
 
-          def check_elf64_16kb(raw: bytes, label: str) -> None:
-              if len(raw) < 64 or raw[:4] != b"\x7fELF" or raw[4] != 2 or raw[5] != 1:
+          def strip_kotlin_comments(src: str) -> str:
+              out, i, n = [], 0, len(src)
+              while i < n:
+                  ch, nxt = src[i], (src[i + 1] if i + 1 < n else "")
+                  if ch == '"':
+                      if src[i : i + 3] == '"""':
+                          out.append('"""')
+                          i += 3
+                          while i < n and src[i : i + 3] != '"""':
+                              out.append(src[i])
+                              i += 1
+                          if i < n:
+                              out.append('"""')
+                              i += 3
+                      else:
+                          out.append(ch)
+                          i += 1
+                          while i < n and src[i] != '"':
+                              if src[i] == "\\" and i + 1 < n:
+                                  out.append(src[i : i + 2])
+                                  i += 2
+                              else:
+                                  out.append(src[i])
+                                  i += 1
+                          if i < n:
+                              out.append(src[i])
+                              i += 1
+                  elif ch == "/" and nxt == "/":
+                      i += 2
+                      while i < n and src[i] != "\n":
+                          i += 1
+                  elif ch == "/" and nxt == "*":
+                      depth, i = 1, i + 2
+                      while i < n and depth > 0:
+                          if src[i : i + 2] == "/*":
+                              depth += 1
+                              i += 2
+                          elif src[i : i + 2] == "*/":
+                              depth -= 1
+                              i += 2
+                          else:
+                              i += 1
+                      out.append(" ")
+                  else:
+                      out.append(ch)
+                      i += 1
+              return "".join(out)
+
+          def check_elf64_arm64_16kb(raw: bytes, label: str) -> None:
+              if len(raw) < 64 or raw[:6] != b"\x7fELF\x02\x01":
                   print(f"::error::{label} is not a valid little-endian ELF64 binary", file=sys.stderr)
+                  sys.exit(1)
+              e_machine = struct.unpack_from("<H", raw, 18)[0]
+              if e_machine != 183:
+                  print(f"::error::{label} has unexpected ELF64 e_machine={e_machine} (expected 183 AArch64)", file=sys.stderr)
                   sys.exit(1)
               e_phoff = struct.unpack_from("<Q", raw, 32)[0]
               e_phentsize, e_phnum = struct.unpack_from("<HH", raw, 54)
@@ -376,29 +445,51 @@ jobs:
                   print(f"::error::{label} has 0 PT_LOAD segments", file=sys.stderr)
                   sys.exit(1)
 
+          def check_elf32_arm(raw: bytes, label: str) -> None:
+              if len(raw) < 52 or raw[:6] != b"\x7fELF\x01\x01":
+                  print(f"::error::{label} is not a valid little-endian ELF32 binary", file=sys.stderr)
+                  sys.exit(1)
+              e_machine = struct.unpack_from("<H", raw, 18)[0]
+              if e_machine != 40:
+                  print(f"::error::{label} has unexpected ELF32 e_machine={e_machine} (expected 40 ARM)", file=sys.stderr)
+                  sys.exit(1)
+
           play_apk = Path("mobile-android/app/build/outputs/apk/playStore/debug/app-playStore-debug.apk")
           direct_apk = Path("mobile-android/app/build/outputs/apk/directAppGallery/debug/app-directAppGallery-debug.apk")
           for apk in (play_apk, direct_apk):
               if not apk.is_file() or apk.stat().st_size == 0:
                   print(f"::error::Missing or empty APK: {apk}", file=sys.stderr)
                   sys.exit(1)
+              with zipfile.ZipFile(apk, "r") as zf:
+                  names = set(zf.namelist())
+                  dex_files = [n for n in names if n.startswith("classes") and n.endswith(".dex") and zf.getinfo(n).file_size > 0]
+                  if not dex_files:
+                      print(f"::error::{apk.name} contains no non-empty classes*.dex entries", file=sys.stderr)
+                      sys.exit(1)
 
-          # Mandatory on every build: 0 external-payment strings (UTF-8 & UTF-16LE) inside playStore APK
+          # Mandatory on every build: 0 external-payment strings (UTF-8 & UTF-16LE) & 0 direct billing classes in playStore APK
           with zipfile.ZipFile(play_apk, "r") as zf:
               for name in zf.namelist():
                   raw = zf.read(name)
+                  if name.startswith("classes") and name.endswith(".dex") and b"DirectAppGalleryBillingProvider" in raw:
+                      print(f"::error::playStore APK leaks DirectAppGalleryBillingProvider in {name}", file=sys.stderr)
+                      sys.exit(1)
                   for text in (
-                      raw.decode("utf-8", errors="ignore"),
-                      raw.decode("utf-16le", errors="ignore"),
-                      raw[1:].decode("utf-16le", errors="ignore"),
+                      raw.decode("utf-8", errors="replace"),
+                      raw.decode("utf-16le", errors="replace"),
+                      raw[1:].decode("utf-16le", errors="replace"),
                   ):
-                      m = PAY_RE.search(unicodedata.normalize("NFC", text))
-                      if m:
-                          print(f"::error::playStore APK leaks forbidden payment string {m.group(0)!r} in {name}", file=sys.stderr)
-                          sys.exit(1)
+                      for run_m in TEXT_RUN_RE.finditer(text):
+                          seg = run_m.group(0)
+                          if not seg.isascii():
+                              seg = unicodedata.normalize("NFC", seg)
+                          m = PAY_RE.search(seg)
+                          if m:
+                              print(f"::error::playStore APK leaks forbidden payment string {m.group(0)!r} in {name}", file=sys.stderr)
+                              sys.exit(1)
 
-          gradle_text = Path("mobile-android/app/build.gradle.kts").read_text(encoding="utf-8")
-          if "KotlinStub" not in gradle_text:
+          gradle_code = strip_kotlin_comments(Path("mobile-android/app/build.gradle.kts").read_text(encoding="utf-8"))
+          if "KotlinStub" not in gradle_code:
               for apk in (play_apk, direct_apk):
                   with zipfile.ZipFile(apk, "r") as zf:
                       names = set(zf.namelist())
@@ -406,7 +497,8 @@ jobs:
                           if abi_so not in names or zf.getinfo(abi_so).file_size == 0:
                               print(f"::error::{apk.name} missing required native lib {abi_so}", file=sys.stderr)
                               sys.exit(1)
-                      check_elf64_16kb(zf.read("lib/arm64-v8a/libnavi_core.so"), f"{apk.name}:lib/arm64-v8a/libnavi_core.so")
+                      check_elf64_arm64_16kb(zf.read("lib/arm64-v8a/libnavi_core.so"), f"{apk.name}:lib/arm64-v8a/libnavi_core.so")
+                      check_elf32_arm(zf.read("lib/armeabi-v7a/libnavi_core.so"), f"{apk.name}:lib/armeabi-v7a/libnavi_core.so")
                       for dex in (n for n in names if n.startswith("classes") and n.endswith(".dex")):
                           if b"vn/navi/core/mock/" in zf.read(dex):
                               print(f"::error::{apk.name} still bundles vn/navi/core/mock/ in {dex}", file=sys.stderr)
@@ -420,6 +512,22 @@ jobs:
                       if req not in names or zf.getinfo(req).file_size == 0:
                           print(f"::error::Staged navi-core.aar missing {req}", file=sys.stderr)
                           sys.exit(1)
-                  check_elf64_16kb(zf.read("jni/arm64-v8a/libnavi_core.so"), "staged navi-core.aar:jni/arm64-v8a/libnavi_core.so")
+                  check_elf64_arm64_16kb(zf.read("jni/arm64-v8a/libnavi_core.so"), "staged navi-core.aar:jni/arm64-v8a/libnavi_core.so")
+                  check_elf32_arm(zf.read("jni/armeabi-v7a/libnavi_core.so"), "staged navi-core.aar:jni/armeabi-v7a/libnavi_core.so")
               print("[TRANSITION W2-G0.1] playStore APK has 0 payment leaks & real 16 KB navi-core.aar staged; APK JNI lock activates once W2-A3 removes KotlinStub.")
           PY
+
+      - name: Run Gradle dual-flavor & adapter unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mobile-android
+          ./gradlew \
+            :xiaomi-android-xms:testDebugUnitTest \
+            :huawei-wearengine-android:testDebugUnitTest \
+            testPlayStoreDebugUnitTest \
+            testDirectAppGalleryDebugUnitTest \
+            -PnaviCoreAar="$PWD/app/build/navi-core/navi-core.aar" \
+            -PnaviCoreHostLibDir="$PWD/app/build/navi-core/host" \
+            --max-workers=4 \
+            --no-daemon

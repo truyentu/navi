@@ -120,7 +120,7 @@ def test_embedded_heredocs_and_python_snippets_parse_cleanly() -> None:
     heredocs = _extract_heredocs(text)
     py_docs = [body for marker, body in heredocs if marker == "PY"]
     swift_docs = [body for marker, body in heredocs if marker == "SWIFT"]
-    assert len(py_docs) == 4, f"Expected 4 embedded Python heredocs, got {len(py_docs)}"
+    assert len(py_docs) == 5, f"Expected 5 embedded Python heredocs, got {len(py_docs)}"
     for payload in py_docs:
         ast.parse(payload)
     assert len(swift_docs) == 1 and "import Foundation" in swift_docs[0]
@@ -205,51 +205,58 @@ def test_ios_build_wave2_xcframework_packaging_and_hygiene() -> None:
 def test_embedded_fail_closed_scripts_execute_on_tmp_repo(tmp_path: Path) -> None:
     _, text = _read_workflow()
     py_docs = [body for marker, body in _extract_heredocs(text) if marker == "PY"]
-    sha_script, stage_script, mobile_script = py_docs[0], py_docs[1], py_docs[3]
-    good_hash = "a" * 64
+    sha_script, stage_script, stub_script, mobile_script = py_docs[0], py_docs[1], py_docs[3], py_docs[4]
+    h = "a" * 64
 
-    # 1. Manifest & BUILT status validation
+    # 1. Manifest & BUILT status validation (preserves all Wave 1 negative checks)
     sha_repo = tmp_path / "sha_repo"
     (sha_repo / "core-rust/dist/ios").mkdir(parents=True)
-    ios_sha = sha_repo / "core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt"
-    root_sha = sha_repo / "core-rust/CORE_SDK_SHA256.txt"
-    ios_sha.write_text(f"# target.ios_xcframework=BUILT\n{good_hash}  core-rust/dist/ios/NaviCore.xcframework.zip\n", encoding="utf-8")
-    root_sha.write_text(f"{good_hash}  core-rust/dist/host/navi_core.dll\n", encoding="utf-8")
+    ios_sha, root_sha = sha_repo / "core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt", sha_repo / "core-rust/CORE_SDK_SHA256.txt"
+    ios_sha.write_text(f"# target.ios_xcframework=BUILT\n{h}  core-rust/dist/ios/NaviCore.xcframework.zip\n", encoding="utf-8")
+    root_sha.write_text(f"{h}  core-rust/dist/host/navi_core.dll\n", encoding="utf-8")
     assert subprocess.run([sys.executable, "-c", sha_script], cwd=sha_repo, capture_output=True, text=True).returncode == 0
+    for bad in (
+        f"# target.ios_xcframework=PENDING_CI_MACOS15\n{h}  core-rust/dist/host/lib.dylib\n",
+        "# target.ios_xcframework=BUILT\n# comments only\n",
+        f"# target.ios_xcframework=BUILT\n{h}  ../escape.zip\n",
+        f"# target.ios_xcframework=BUILT\n{h}  /abs/path.zip\n",
+        f"# target.ios_xcframework=BUILT\n{h}  dup.zip\n{h}  dup.zip\n",
+    ):
+        ios_sha.write_text(bad, encoding="utf-8")
+        assert subprocess.run([sys.executable, "-c", sha_script], cwd=sha_repo, capture_output=True, text=True).returncode == 1
 
-    ios_sha.write_text(f"# target.ios_xcframework=PENDING_CI_MACOS15\n{good_hash}  core-rust/dist/host/lib.dylib\n", encoding="utf-8")
-    assert subprocess.run([sys.executable, "-c", sha_script], cwd=sha_repo, capture_output=True, text=True).returncode == 1
-
-    ios_sha.write_text(f"# target.ios_xcframework=BUILT\n{good_hash}  ../escape.zip\n", encoding="utf-8")
-    assert subprocess.run([sys.executable, "-c", sha_script], cwd=sha_repo, capture_output=True, text=True).returncode == 1
-
-    # 2. Safe XCFramework staging (happy path + zip-slip + symlink + single-slice fail-closed)
+    # 2. Safe XCFramework staging (happy path + zip-slip + symlink + outside prefix + missing headers)
     stage_repo = tmp_path / "stage_repo"
     (stage_repo / "core-rust/dist/ios").mkdir(parents=True)
     (stage_repo / "core-rust/dist/bindings/swift").mkdir(parents=True)
     (stage_repo / "core-rust/dist/ios/CORE_SDK_IOS_SHA256.txt").write_text("# target.ios_xcframework=BUILT\n", encoding="utf-8")
     (stage_repo / "core-rust/dist/bindings/swift/navi_core.swift").write_text("public final class NaviCoreSession {}\n", encoding="utf-8")
-    good_zip = _make_zip_bytes({
+    good_entries = {
         "NaviCore.xcframework/Info.plist": b"<plist/>",
         "NaviCore.xcframework/ios-arm64/libnavi_core.a": b"!<arch>\nDEV",
+        "NaviCore.xcframework/ios-arm64/Headers/module.modulemap": b"module navi_coreFFI {}",
+        "NaviCore.xcframework/ios-arm64/Headers/navi_coreFFI.h": b"void f(void);",
         "NaviCore.xcframework/ios-arm64-simulator/libnavi_core.a": b"!<arch>\nSIM",
-    })
-    (stage_repo / "core-rust/dist/ios/NaviCore.xcframework.zip").write_bytes(good_zip)
+        "NaviCore.xcframework/ios-arm64-simulator/Headers/module.modulemap": b"module navi_coreFFI {}",
+        "NaviCore.xcframework/ios-arm64-simulator/Headers/navi_coreFFI.h": b"void f(void);",
+    }
+    (stage_repo / "core-rust/dist/ios/NaviCore.xcframework.zip").write_bytes(_make_zip_bytes(good_entries))
     ok_stage = subprocess.run([sys.executable, "-c", stage_script], cwd=stage_repo, capture_output=True, text=True)
     assert ok_stage.returncode == 0, ok_stage.stderr
-    assert (stage_repo / "mobile-ios/build/NaviCore/NaviCore.xcframework/Info.plist").is_file()
     assert (stage_repo / "mobile-ios/build/NaviCore/Sources/NaviCore/navi_core.swift").is_file()
 
+    no_hdr = {k: v for k, v in good_entries.items() if k != "NaviCore.xcframework/ios-arm64/Headers/module.modulemap"}
     for bad_zip in (
         _make_zip_bytes({"../evil.txt": b"boom"}),
+        _make_zip_bytes({"Sources/NaviCore/evil.swift": b"boom"}),
         _make_zip_bytes({"NaviCore.xcframework/link": b"/etc/passwd"}, symlink_name="NaviCore.xcframework/link"),
         _make_zip_bytes({"NaviCore.xcframework/Info.plist": b"<plist/>", "NaviCore.xcframework/ios-arm64/libnavi_core.a": b"ONE"}),
+        _make_zip_bytes(no_hdr),
     ):
         (stage_repo / "core-rust/dist/ios/NaviCore.xcframework.zip").write_bytes(bad_zip)
-        bad_res = subprocess.run([sys.executable, "-c", stage_script], cwd=stage_repo, capture_output=True, text=True)
-        assert bad_res.returncode == 1
+        assert subprocess.run([sys.executable, "-c", stage_script], cwd=stage_repo, capture_output=True, text=True).returncode == 1
 
-    # 3. Mobile auto-discovery: ignores mobile-ios/build/, rejects orphan Swift & unwired Package.swift
+    # 3. Mobile auto-discovery + comment-bypass resistance (Swift // and nested /* */)
     env = {**os.environ, "SIM_UDID": "00000000-0000-0000-0000-000000000001", "RUNNER_TEMP": str(tmp_path)}
     staged_only = tmp_path / "staged_only"
     (staged_only / "mobile-ios/build/NaviCore/Sources/NaviCore").mkdir(parents=True)
@@ -261,11 +268,20 @@ def test_embedded_fail_closed_scripts_execute_on_tmp_repo(tmp_path: Path) -> Non
     (orphan / "adapters/xiaomi-ios-blev2/Ble.swift").write_text("import Foundation\n", encoding="utf-8")
     assert subprocess.run([sys.executable, "-c", mobile_script], cwd=orphan, env=env, capture_output=True, text=True).returncode == 1
 
-    bad_pkg = tmp_path / "bad_pkg"
-    (bad_pkg / "mobile-ios").mkdir(parents=True)
-    (bad_pkg / "mobile-ios/Package.swift").write_text("// swift-tools-version: 5.9\n// no stub and no xcframework\n", encoding="utf-8")
-    res_pkg = subprocess.run([sys.executable, "-c", mobile_script], cwd=bad_pkg, env=env, capture_output=True, text=True)
-    assert res_pkg.returncode == 1 and "NaviCore.xcframework" in res_pkg.stderr
+    pkg_repo = tmp_path / "pkg_repo"
+    (pkg_repo / "mobile-ios").mkdir(parents=True)
+    pkg_file = pkg_repo / "mobile-ios/Package.swift"
+    pkg_file.write_text('let u = "https://api.navi.vn"\n.target(name: "NaviCoreStub") // keep\n', encoding="utf-8")
+    assert subprocess.run([sys.executable, "-c", stub_script], cwd=pkg_repo, capture_output=True, text=True).stdout.strip() == "yes"
+    for bad_pkg_src, err_tok in (
+        ('// Removed NaviCoreStub in W2-I2\n/* /* NaviCoreStub */ */\nlet p = Package(name: "NaviApp")\n', "NaviCore.xcframework"),
+        ('// build/NaviCore/NaviCore.xcframework\nlet p = Package(name: "NaviApp")\n', "NaviCore.xcframework"),
+        ('.binaryTarget(name: "NaviCoreFFI", path: "build/NaviCore/NaviCore.xcframework")\n', "Sources/NaviCore"),
+    ):
+        pkg_file.write_text(bad_pkg_src, encoding="utf-8")
+        assert subprocess.run([sys.executable, "-c", stub_script], cwd=pkg_repo, capture_output=True, text=True).stdout.strip() == "no"
+        res = subprocess.run([sys.executable, "-c", mobile_script], cwd=pkg_repo, env=env, capture_output=True, text=True)
+        assert res.returncode == 1 and err_tok in res.stderr
 
 
 def test_ios_build_workflow_respects_gate_local_lane_scope(tmp_path: Path) -> None:
