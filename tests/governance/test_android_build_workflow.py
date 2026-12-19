@@ -122,6 +122,7 @@ def test_android_build_toolchain_16kb_flags_and_gradle_tasks() -> None:
         "aarch64-linux-android",
         "armv7-linux-androideabi",
         "cargo-ndk",
+        "cargo ndk --version",
         "kotlin-compiler-2.0.21.zip",
         "0352c0a45bd22f80f6b26e485cd04da8047baa5de54865281fb9f89a4a7bcf2a",
         "jna-5.15.0.jar",
@@ -148,6 +149,7 @@ def test_android_build_toolchain_16kb_flags_and_gradle_tasks() -> None:
         "--max-workers=4",
     ):
         assert token in text, f"Missing required workflow token: {token}"
+    assert "cargo-ndk --version" not in text
     assert "Users/brand" not in text and "OneDrive" not in text
     assert "AGPL" not in text and "GPL" not in text
 

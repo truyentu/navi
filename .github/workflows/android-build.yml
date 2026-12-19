@@ -107,10 +107,10 @@ jobs:
           rustc --version
           cargo --version
 
-          if ! command -v cargo-ndk >/dev/null 2>&1 || ! cargo-ndk --version | grep -q '4\.1\.2'; then
+          if ! command -v cargo-ndk >/dev/null 2>&1 || ! cargo ndk --version | grep -q '4\.1\.2'; then
             cargo install cargo-ndk --version 4.1.2 --locked -j 4
           fi
-          cargo-ndk --version
+          cargo ndk --version
 
           TOOLS_DIR="$HOME/.cache/navi2-android-tools"
           mkdir -p "$TOOLS_DIR"
