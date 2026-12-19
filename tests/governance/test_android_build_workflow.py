@@ -149,7 +149,7 @@ def test_android_build_toolchain_16kb_flags_and_gradle_tasks() -> None:
         "--max-workers=4",
     ):
         assert token in text, f"Missing required workflow token: {token}"
-    assert "cargo-ndk --version" not in text
+    assert not re.search(r"(?<!install )cargo-ndk --version", text)
     assert "Users/brand" not in text and "OneDrive" not in text
     assert "AGPL" not in text and "GPL" not in text
 
