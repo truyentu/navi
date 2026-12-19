@@ -150,6 +150,26 @@ jobs:
           python3 -m unittest core-rust/scripts/test_package_sdk.py -v
 
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          # Transitional shim until AG-2 (W2-C2) fixes core-rust/scripts/package_sdk.py:206
+          # to pass cwd=manifest.parent (cargo-ndk 4.x runs cargo metadata in cwd).
+          export REAL_CARGO_NDK="$(command -v cargo-ndk)"
+          mkdir -p "$RUNNER_TEMP/ndk-shim"
+          cat > "$RUNNER_TEMP/ndk-shim/cargo-ndk" <<'SHIM'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          prev=""
+          for arg in "$@"; do
+            if [ "$prev" = "--manifest-path" ] && [ -f "$arg" ]; then
+              cd "$(dirname "$arg")"
+              break
+            fi
+            prev="$arg"
+          done
+          exec "$REAL_CARGO_NDK" "$@"
+          SHIM
+          chmod +x "$RUNNER_TEMP/ndk-shim/cargo-ndk"
+          export PATH="$RUNNER_TEMP/ndk-shim:$PATH"
+
           mkdir -p core-rust/dist/android
           python3 core-rust/scripts/package_sdk.py \
             --targets android \
