@@ -23,12 +23,12 @@
     - Binary & manifest scan: `app-playStore-debug.apk` có **`0` chuỗi thanh toán ngoài** (UTF-8 & UTF-16LE trên `.dex/.arsc/.xml/.json`, đối chứng dương `app-directAppGallery-debug.apk` phát hiện đúng `vietqr`/`chuyển khoản`); `aapt2 dump xmltree` xác nhận `<queries>` đủ `com.xiaomi.wearable`, `com.mi.health`, `com.huawei.health` và đủ quyền `BLUETOOTH`/`BLUETOOTH_ADMIN` (`maxSdkVersion=30`) + `BLUETOOTH_CONNECT` ở cả 2 APK.
     - Governance gate: `python scripts/gate_local.py --strict --lane=AG-4` → **PASS (`0` violation(s))**.
 
-- [ ] **W2-A1 (b) — Device-Fix `D-014` (`R2`), code xong, chờ `android-build.yml` xanh `2/2` job trên Linux:**
+- [x] **W2-A1 (b) — Device-Fix `D-014` (`R2` @ `05b0746` + `29fe849`), `android-build.yml` Run `51832288420` PASS `2/2` job trên Linux:**
   - **Nguyên nhân:** `WatchAutoYieldTimer` đọc clock cũ hơn luồng foreground, và `BleV2FallbackAdapter` ghi đè lùi `idleSinceMs` theo giá trị đó nên nhả phiên BLE trước 30s.
   - **Sửa:** `remainingIdleYieldMs` và `checkAutoYieldIdle` giữ nguyên mốc idle khi `nowMs < idleSinceMs`. Tiêm `clockMs`/`autoYieldScope` giả cho đủ 11 điểm tạo coordinator trong 4 file `WatchTransport{EdgeCases,Soak,Coordinator,Regression}Test.kt`, thêm 1 test hồi quy.
   - **Bằng chứng (`2026-12-26`, Windows, `KotlinStub`):** `155/155` PASS (`21` Xiaomi, `17` Huawei, `60` playStore, `57` directAppGallery, `0` skipped). Test hồi quy `staleTimerReadAfterTripEndCannotYieldBeforeTheOriginalDeadline` FAIL khi chạy với adapter cũ, PASS với adapter mới. `gate_local --strict --lane=AG-4` PASS.
   - **Soát chéo:** 2 reviewer độc lập theo vai spec (**COMPLIANT**) và code (**APPROVED**), `0` Critical. Máy này không cài agent `brand-spec-reviewer`/`brand-code-reviewer` nên dùng agent thường với cùng vai.
-  - **Ngoại lệ cần `AG-0` biết:** 7 file code/test, vượt trần `2–5 files`. `D-014` chỉ định 5 file; 2 test adapter phải sửa theo vì đang khẳng định hành vi lỗi cũ.
+  - **Ngoại lệ đã được chủ dự án chấp nhận (`2026-12-26`):** 7 file code/test, vượt trần `2–5 files`. `D-014` chỉ định 5 file; 2 test adapter phải sửa theo vì đang khẳng định hành vi lỗi cũ.
 
 ## In Progress / Blockers
 - **W2-A1 (a):** Refactor `NaviShellViewModel` chưa bắt đầu.
