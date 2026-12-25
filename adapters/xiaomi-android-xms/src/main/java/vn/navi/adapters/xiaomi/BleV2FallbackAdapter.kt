@@ -185,10 +185,12 @@ class BleV2FallbackAdapter(
     fun remainingIdleYieldMs(nowMs: Long): Long = synchronized(lock) {
         if (!connected || sessionActive) return@synchronized 0L
         val since = idleSinceMs
-        if (since == null || nowMs < since) {
+        if (since == null) {
             idleSinceMs = nowMs
             return@synchronized AUTO_YIELD_IDLE_MS
         }
+        // A timer read can predate the foreground IDLE transition. Keep the original deadline.
+        if (nowMs < since) return@synchronized AUTO_YIELD_IDLE_MS
         (AUTO_YIELD_IDLE_MS - (nowMs - since)).coerceAtLeast(0L)
     }
 
@@ -200,9 +202,7 @@ class BleV2FallbackAdapter(
             val since = idleSinceMs
             if (since == null) {
                 idleSinceMs = nowMs; notifyCrypto = true
-            } else if (nowMs < since) {
-                idleSinceMs = nowMs
-            } else if ((nowMs - since) >= AUTO_YIELD_IDLE_MS) {
+            } else if (nowMs >= since && nowMs - since >= AUTO_YIELD_IDLE_MS) {
                 connected = false; authenticated = false; idleSinceMs = null; lastError = null
                 yieldCount++; yieldedEpoch = connectionEpoch; notifyCrypto = true
             }

@@ -116,7 +116,7 @@ class XiaomiAdapterEdgeCasesTest {
     }
 
     @Test
-    fun autoYieldHandlesIdleWithoutTripNoPrematureYieldRepeatedMarkIdleAndClockRollback() {
+    fun autoYieldHandlesIdleWithoutTripNoPrematureYieldRepeatedMarkIdleAndOutOfOrderCheck() {
         val crypto = EdgeBleCrypto().apply { alwaysReturnYieldTrue = true }
         val gatt = EdgeBleGatt()
         val adapter = BleV2FallbackAdapter(gatt, crypto)
@@ -144,12 +144,17 @@ class XiaomiAdapterEdgeCasesTest {
         assertTrue(adapter.checkAutoYieldIdle(nowMs = 130_000L))
         assertFalse(adapter.isConnected())
 
-        // Case 3: Clock rollback re-anchors idle timer instead of stalling forever
+        // Case 3: An out-of-order check cannot move the current idle deadline earlier.
         assertTrue(adapter.connectAndAuthenticate(key, nonce) is XiaomiResult.Success)
         adapter.markTripIdle(nowMs = 200_000L)
         assertFalse(adapter.checkAutoYieldIdle(nowMs = 50_000L))
         assertFalse(adapter.checkAutoYieldIdle(nowMs = 79_999L))
-        assertTrue(adapter.checkAutoYieldIdle(nowMs = 80_000L))
+        assertFalse(adapter.checkAutoYieldIdle(nowMs = 80_000L))
+        assertFalse(adapter.checkAutoYieldIdle(nowMs = 200_001L))
+        assertTrue(adapter.isConnected())
+        assertFalse(adapter.checkAutoYieldIdle(nowMs = 229_999L))
+        assertTrue(adapter.checkAutoYieldIdle(nowMs = 230_000L))
+        assertFalse(adapter.checkAutoYieldIdle(nowMs = 230_000L))
     }
 
     @Test
