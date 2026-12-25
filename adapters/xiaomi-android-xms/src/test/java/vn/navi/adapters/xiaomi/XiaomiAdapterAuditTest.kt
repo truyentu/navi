@@ -124,7 +124,7 @@ class XiaomiAdapterAuditTest {
     }
 
     @Test
-    fun sessionLossErrorsClearConnectedAndRemainingIdleAnchorsNullAndClockRollback() {
+    fun sessionLossErrorsClearConnectedAndRemainingIdleAnchorsOnlyOnce() {
         val crypto = AuditCrypto()
         val gatt = AuditGatt()
         val adapter = BleV2FallbackAdapter(gatt, crypto)
@@ -164,11 +164,15 @@ class XiaomiAdapterAuditTest {
         assertEquals(BleV2FallbackAdapter.AUTO_YIELD_IDLE_MS, adapter.remainingIdleYieldMs(10_000L))
         assertTrue("Expected yield at +30_000ms after remainingIdleYieldMs anchored null", adapter.checkAutoYieldIdle(40_000L))
 
-        // remainingIdleYieldMs anchors clock rollback so yield fires at 30s (not 60s)
+        // A delayed timer read cannot move the start of this idle period backwards.
         assertTrue(adapter.connectAndAuthenticate(key, nonce) is XiaomiResult.Success)
         adapter.markTripIdle(200_000L)
         assertEquals(BleV2FallbackAdapter.AUTO_YIELD_IDLE_MS, adapter.remainingIdleYieldMs(50_000L))
-        assertTrue("Expected yield at +30_000ms after remainingIdleYieldMs anchored rollback", adapter.checkAutoYieldIdle(80_000L))
+        assertEquals(29_999L, adapter.remainingIdleYieldMs(200_001L))
+        assertFalse(adapter.checkAutoYieldIdle(229_999L))
+        assertTrue(adapter.isConnected())
+        assertTrue(adapter.checkAutoYieldIdle(230_000L))
+        assertFalse(adapter.checkAutoYieldIdle(230_001L))
     }
 
     @Test

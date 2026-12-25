@@ -1,6 +1,7 @@
 package vn.navi.features.watch
 
 import java.util.Base64
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -43,7 +44,7 @@ class WatchTransportSoakTest {
     }
 
     @Test
-    fun soakFullRideLifecycleXiaomiBleV2AutoYield30sAndHuawei1HzCycle() {
+    fun soakFullRideLifecycleXiaomiBleV2AutoYield30sAndHuawei1HzCycle() = runTest {
         val core = StubNaviCoreGateway.createDefault()
         val xms = object : XmsTransportClient {
             override fun installedCompanionPackages(): Set<String> = emptySet()
@@ -101,7 +102,11 @@ class WatchTransportSoakTest {
             override fun release() { hwReceiver = null }
         }
 
-        val coordinator = WatchTransportCoordinator(core, loadCatalog(), xms, gatt, wearEngine)
+        var nowMs = 1_000L
+        val coordinator = WatchTransportCoordinator(
+            core, loadCatalog(), xms, gatt, wearEngine,
+            clockMs = { nowMs }, autoYieldScope = backgroundScope,
+        )
         assertTrue(
             coordinator.authenticateXiaomiBleV2(
                 rawAuthKeyCandidates = listOf("00112233445566778899aabbccddeeff"),
@@ -111,7 +116,6 @@ class WatchTransportSoakTest {
 
         // Phase 1: 1,200 ticks Xiaomi BLE V2 fallback + P0 Zalo incoming calls + interleaved RX
         val bleTripId = core.startTrip(0u).toInt()
-        var nowMs = 1_000L
         var bleRxCount = 0
         for (i in 1..1_200) {
             nowMs += 1_000L
@@ -135,17 +139,20 @@ class WatchTransportSoakTest {
         core.stopTrip()
         coordinator.syncTripState(nowMs)
         val writesAtEnd = bleWrites
-        assertFalse(coordinator.pumpTxOnce(nowMs + 29_999L))
+        nowMs += 29_999L
+        assertFalse(coordinator.pumpTxOnce())
         assertTrue(coordinator.bleV2Adapter.isConnected())
-        assertFalse(coordinator.pumpTxOnce(nowMs + 30_000L))
+        nowMs += 1L
+        assertFalse(coordinator.pumpTxOnce())
         assertFalse(coordinator.bleV2Adapter.isConnected())
         assertEquals(1, bleYields)
         assertEquals(writesAtEnd, bleWrites)
 
         // Phase 2: Switch to Huawei WearEngine -> 1,200 ticks continuous cycle + interleaved RX + IDLE silence
-        coordinator.selectVendor(WatchVendor.HUAWEI, nowMs + 31_000L)
+        nowMs += 1_000L
+        coordinator.selectVendor(WatchVendor.HUAWEI)
         val hwTripId = core.startFreeRide().toInt()
-        nowMs += 32_000L
+        nowMs += 1_000L
         for (i in 1..1_200) {
             nowMs += 1_000L
             core.pushSensorSample(SensorSample(nowMs.toULong(), 10.80 + i * 1e-5, 106.75, 5f, 11f, 45f, null, null, null))

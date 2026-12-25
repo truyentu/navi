@@ -1,5 +1,9 @@
 package vn.navi.features.watch
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -24,6 +28,7 @@ import vn.navi.core.mock.encodeUwpFrame
 import vn.navi.features.dashboard.WatchDashboardController
 import vn.navi.features.errors.ErrorCatalog
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class WatchTransportEdgeCasesTest {
 
     private fun loadCatalog(): ErrorCatalog {
@@ -106,11 +111,14 @@ class WatchTransportEdgeCasesTest {
     }
 
     @Test
-    fun manualYieldDuringActiveTripStaysYieldedUntilResumedAndIdleYieldReconnectsCleanly() {
+    fun manualYieldDuringActiveTripStaysYieldedUntilResumedAndIdleYieldReconnectsCleanly() = runTest {
         val core = StubNaviCoreGateway.createDefault()
         val xms = EdgeXms()
         val hw = EdgeWearEngine()
-        val coordinator = WatchTransportCoordinator(core, loadCatalog(), xms, EdgeGatt(), hw)
+        val coordinator = WatchTransportCoordinator(
+            core, loadCatalog(), xms, EdgeGatt(), hw,
+            clockMs = { testScheduler.currentTime }, autoYieldScope = backgroundScope,
+        )
 
         // Start trip on Xiaomi -> yield mid-trip -> subsequent pumpTxOnce MUST send 0 packets while trip continues
         core.startTrip(0u)
@@ -139,10 +147,13 @@ class WatchTransportEdgeCasesTest {
     }
 
     @Test
-    fun asyncHuaweiUpdatingStuckSurfacesImmediatelyToCoordinatorAndRecoversViaClearStuckSession() {
+    fun asyncHuaweiUpdatingStuckSurfacesImmediatelyToCoordinatorAndRecoversViaClearStuckSession() = runTest {
         val core = StubNaviCoreGateway.createDefault()
         val hw = EdgeWearEngine().apply { autoAck = false }
-        val coordinator = WatchTransportCoordinator(core, loadCatalog(), EdgeXms(), EdgeGatt(), hw)
+        val coordinator = WatchTransportCoordinator(
+            core, loadCatalog(), EdgeXms(), EdgeGatt(), hw,
+            clockMs = { testScheduler.currentTime }, autoYieldScope = backgroundScope,
+        )
         val dashboard = WatchDashboardController(core, coordinator)
 
         dashboard.selectWatchVendor(WatchVendor.HUAWEI)
@@ -175,11 +186,48 @@ class WatchTransportEdgeCasesTest {
     }
 
     @Test
-    fun noPrematureAutoYieldOnStaleSampleFallbackToBleV2VendorCleanupAndCorruptEventGuard() {
+    fun staleTimerReadAfterTripEndCannotYieldBeforeTheOriginalDeadline() = runTest {
+        val core = StubNaviCoreGateway.createDefault()
+        val gatt = EdgeGatt()
+        var staleRead = false
+        val coordinator = WatchTransportCoordinator(
+            core, loadCatalog(), EdgeXms(), gatt, EdgeWearEngine(),
+            clockMs = { if (staleRead) 1_000L else testScheduler.currentTime },
+            autoYieldScope = backgroundScope,
+        )
+        assertTrue(coordinator.authenticateXiaomiBleV2(listOf("00112233445566778899aabbccddeeff"), ByteArray(16) { 1 }))
+        core.startTrip(0u)
+        coordinator.syncTripState()
+        advanceTimeBy(45_000L)
+        core.stopTrip()
+        coordinator.syncTripState()
+        // D-014: the background timer first observes an older timestamp than the foreground pump.
+        staleRead = true
+        runCurrent()
+        staleRead = false
+        advanceTimeBy(1L)
+        assertFalse(coordinator.pumpTxOnce())
+        assertTrue(coordinator.bleV2Adapter.isConnected())
+        advanceTimeBy(29_998L)
+        runCurrent()
+        assertEquals(0, gatt.disconnectCount)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertFalse(coordinator.bleV2Adapter.isConnected())
+        assertFalse(coordinator.pumpTxOnce())
+        assertEquals(1, gatt.disconnectCount)
+        assertEquals(1, coordinator.state.yieldCount)
+    }
+
+    @Test
+    fun noPrematureAutoYieldOnStaleSampleFallbackToBleV2VendorCleanupAndCorruptEventGuard() = runTest {
         val core = StubNaviCoreGateway.createDefault()
         val xms = EdgeXms()
         val gatt = EdgeGatt()
-        val coordinator = WatchTransportCoordinator(core, loadCatalog(), xms, gatt, EdgeWearEngine())
+        val coordinator = WatchTransportCoordinator(
+            core, loadCatalog(), xms, gatt, EdgeWearEngine(),
+            clockMs = { testScheduler.currentTime }, autoYieldScope = backgroundScope,
+        )
 
         // Authenticate BLE V2 -> start trip -> stale lastSampleMs=5_000 -> stopTrip at 45_000 -> MUST NOT yield at 45_001
         assertTrue(coordinator.authenticateXiaomiBleV2(listOf("00112233445566778899aabbccddeeff"), ByteArray(16) { 1 }))
