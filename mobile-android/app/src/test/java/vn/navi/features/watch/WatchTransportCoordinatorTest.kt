@@ -1,5 +1,7 @@
 package vn.navi.features.watch
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -25,6 +27,7 @@ import vn.navi.core.mock.encodeUwpFrame
 import vn.navi.features.dashboard.WatchDashboardController
 import vn.navi.features.errors.ErrorCatalog
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class WatchTransportCoordinatorTest {
 
     private fun loadCatalog(): ErrorCatalog {
@@ -112,10 +115,13 @@ class WatchTransportCoordinatorTest {
     }
 
     @Test
-    fun pumpsTxPollsAndAcksOnlyWhenNavigatingAndSendsZeroPacketsWhenIdle() {
+    fun pumpsTxPollsAndAcksOnlyWhenNavigatingAndSendsZeroPacketsWhenIdle() = runTest {
         val core = StubNaviCoreGateway.createDefault()
         val xms = FakeXms()
-        val coordinator = WatchTransportCoordinator(core, loadCatalog(), xms, FakeGatt(), FakeWearEngine())
+        val coordinator = WatchTransportCoordinator(
+            core, loadCatalog(), xms, FakeGatt(), FakeWearEngine(),
+            clockMs = { testScheduler.currentTime }, autoYieldScope = backgroundScope,
+        )
 
         // IDLE silence: 0 packets sent
         assertFalse(coordinator.pumpTxOnce(nowMs = 1_000L))
@@ -138,9 +144,12 @@ class WatchTransportCoordinatorTest {
     }
 
     @Test
-    fun enforcesTripIdFencingDetachNotEndTripAndMapRenderErrorMapping() {
+    fun enforcesTripIdFencingDetachNotEndTripAndMapRenderErrorMapping() = runTest {
         val core = StubNaviCoreGateway.createDefault()
-        val coordinator = WatchTransportCoordinator(core, loadCatalog(), FakeXms(), FakeGatt(), FakeWearEngine())
+        val coordinator = WatchTransportCoordinator(
+            core, loadCatalog(), FakeXms(), FakeGatt(), FakeWearEngine(),
+            clockMs = { testScheduler.currentTime }, autoYieldScope = backgroundScope,
+        )
         val activeTripId = core.startTrip(0u).toInt()
         val wrongTripId = activeTripId + 77
 
@@ -172,12 +181,15 @@ class WatchTransportCoordinatorTest {
     }
 
     @Test
-    fun wiresDashboardButtonsAndSwitchesCleanlyBetweenXiaomiFallbackAndHuawei() {
+    fun wiresDashboardButtonsAndSwitchesCleanlyBetweenXiaomiFallbackAndHuawei() = runTest {
         val core = StubNaviCoreGateway.createDefault()
         val xms = FakeXms()
         val gatt = FakeGatt()
         val wearEngine = FakeWearEngine()
-        val coordinator = WatchTransportCoordinator(core, loadCatalog(), xms, gatt, wearEngine)
+        val coordinator = WatchTransportCoordinator(
+            core, loadCatalog(), xms, gatt, wearEngine,
+            clockMs = { testScheduler.currentTime }, autoYieldScope = backgroundScope,
+        )
         val dashboard = WatchDashboardController(core = core, watchCoordinator = coordinator)
 
         // Background ping strictly blocked

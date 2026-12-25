@@ -37,6 +37,7 @@ import vn.navi.features.listeners.NotificationSnapshot
 import vn.navi.features.listeners.ZaloCallAlertBridge
 import vn.navi.features.listeners.ZaloIncomingClassifier
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class WatchTransportRegressionTest {
 
     private fun loadCatalog(): ErrorCatalog {
@@ -121,10 +122,13 @@ class WatchTransportRegressionTest {
     }
 
     @Test
-    fun huaweiReleaseThenPingForegroundReRegistersReceiverForInbound0x05() {
+    fun huaweiReleaseThenPingForegroundReRegistersReceiverForInbound0x05() = runTest {
         val core = StubNaviCoreGateway.createDefault()
         val hw = RegWearEngine()
-        val coordinator = WatchTransportCoordinator(core, loadCatalog(), RegXms(), RegGatt(), hw)
+        val coordinator = WatchTransportCoordinator(
+            core, loadCatalog(), RegXms(), RegGatt(), hw,
+            clockMs = { testScheduler.currentTime }, autoYieldScope = backgroundScope,
+        )
 
         coordinator.selectVendor(WatchVendor.HUAWEI, nowMs = 1_000L)
         coordinator.yieldConnectionToCompanionApp(nowMs = 1_500L)
@@ -141,10 +145,13 @@ class WatchTransportRegressionTest {
     }
 
     @Test
-    fun asyncHuaweiSdk7ClearsConnectedAndAutoReconnectsOnNextPump() {
+    fun asyncHuaweiSdk7ClearsConnectedAndAutoReconnectsOnNextPump() = runTest {
         val core = StubNaviCoreGateway.createDefault()
         val hw = RegWearEngine().apply { autoAck = false }
-        val coordinator = WatchTransportCoordinator(core, loadCatalog(), RegXms(), RegGatt(), hw)
+        val coordinator = WatchTransportCoordinator(
+            core, loadCatalog(), RegXms(), RegGatt(), hw,
+            clockMs = { testScheduler.currentTime }, autoYieldScope = backgroundScope,
+        )
 
         coordinator.selectVendor(WatchVendor.HUAWEI, nowMs = 1_000L)
         val regBefore = hw.connectRegisterCalls
@@ -167,11 +174,14 @@ class WatchTransportRegressionTest {
     }
 
     @Test
-    fun syncsAppVersionAndWatchDetachedClearsXiaomiConnectedOnClearSessionAndReleasesHuaweiOnBleV2Auth() {
+    fun syncsAppVersionAndWatchDetachedClearsXiaomiConnectedOnClearSessionAndReleasesHuaweiOnBleV2Auth() = runTest {
         val core = StubNaviCoreGateway.createDefault()
         val xms = RegXms().apply { appVersion = "2.3.4" }
         val hw = RegWearEngine()
-        val coordinator = WatchTransportCoordinator(core, loadCatalog(), xms, RegGatt(), hw)
+        val coordinator = WatchTransportCoordinator(
+            core, loadCatalog(), xms, RegGatt(), hw,
+            clockMs = { testScheduler.currentTime }, autoYieldScope = backgroundScope,
+        )
         val dashboard = WatchDashboardController(core, coordinator)
 
         assertTrue(dashboard.requestManualPing(isDashboardInForeground = true))
@@ -198,14 +208,16 @@ class WatchTransportRegressionTest {
         assertFalse("syncTripState(IDLE) must clear stale watchDetached", coordinator.state.watchDetached)
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun xmsToBleV2FallbackDoesNotFlashTransientErrorOnStateFlow() = runTest {
         val core = StubNaviCoreGateway.createDefault()
         val xms = RegXms().apply {
             sendResult = XiaomiResult.Failure(XiaomiErrorCode.BLE_SESSION_HELD_BY_COMPANION, "mi-fitness")
         }
-        val coordinator = WatchTransportCoordinator(core, loadCatalog(), xms, RegGatt(), RegWearEngine())
+        val coordinator = WatchTransportCoordinator(
+            core, loadCatalog(), xms, RegGatt(), RegWearEngine(),
+            clockMs = { testScheduler.currentTime }, autoYieldScope = backgroundScope,
+        )
         assertTrue(coordinator.bleV2Adapter.connectAndAuthenticate(listOf("00112233445566778899aabbccddeeff"), ByteArray(16) { 1 }) is XiaomiResult.Success)
         core.startTrip(0u)
         core.pushSensorSample(SensorSample(1_000uL, 10.77, 106.70, 5f, 10f, 90f, null, null, null))
